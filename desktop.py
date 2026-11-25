@@ -1,0 +1,68 @@
+import os
+from pathlib import Path
+import shutil
+import threading
+
+import webview
+import server
+
+
+class Api:
+    def save_file(self, file_id):
+        with server.INDEX_LOCK:
+            item = server.FILES.get(file_id)
+        if not item:
+            return {"ok": False, "error": "文件已不存在，请刷新列表。"}
+        category, source = item
+        try:
+            if not source.resolve().is_relative_to(server.ROOTS[category].resolve()):
+                return {"ok": False, "error": "无法访问该文件。"}
+            target = webview.windows[0].create_file_dialog(
+                webview.FileDialog.SAVE, save_filename=source.name)
+            if not target:
+                return {"cancelled": True}
+            target = Path(target[0] if isinstance(target, (list, tuple)) else target)
+            if target.resolve() == source.resolve():
+                return {"ok": False, "error": "请选择原文件以外的位置。"}
+            shutil.copy2(source, target)
+            return {"ok": True}
+        except (OSError, ValueError) as error:
+            return {"ok": False, "error": str(error)}
+
+    def open_folder(self, file_id):
+        with server.INDEX_LOCK:
+            item = server.FILES.get(file_id)
+        if not item:
+            return {"ok": False, "error": "文件已不存在，请刷新列表。"}
+        category, path = item
+        try:
+            if not path.resolve().is_relative_to(server.ROOTS[category].resolve()):
+                return {"ok": False, "error": "无法访问该文件。"}
+            os.startfile(path.parent)
+            return {"ok": True}
+        except OSError as error:
+            return {"ok": False, "error": str(error)}
+
+
+def main():
+    def scan_directories():
+        for category in server.ROOTS:
+            server.scan(category)
+    threading.Thread(target=scan_directories, daemon=True).start()
+    threading.Thread(target=server.monitor_nas, daemon=True).start()
+    http = server.LocalServer(("127.0.0.1", 0), server.Handler)
+    threading.Thread(target=http.serve_forever, daemon=True).start()
+    window = webview.create_window(
+        "文件与模型", f"http://127.0.0.1:{http.server_port}/",
+        js_api=Api(), width=1440, height=900, min_size=(800, 600),
+        background_color="#191a1e")
+    try:
+        webview.start(gui="edgechromium", private_mode=False,
+                      icon=str(server.BASE / "app-icon.ico"))
+    finally:
+        http.shutdown()
+        http.server_close()
+
+
+if __name__ == "__main__":
+    main()

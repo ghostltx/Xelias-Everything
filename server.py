@@ -1,0 +1,444 @@
+import argparse
+import ctypes
+import functools
+import hashlib
+import io
+import json
+import mimetypes
+import os
+from pathlib import Path
+import re
+import socket
+import threading
+import time
+import sys
+import urllib.parse
+import urllib.request
+import uuid
+import webbrowser
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+import model_convert
+
+
+BASE = Path(getattr(sys, "_MEIPASS", Path(__file__).resolve().parent))
+ROOTS = {"files": Path("O:/AI 文件整理"), "models": Path("O:/模型文件整理")}
+NAS_HOST = "192.168.100.61"
+APP_ID = hashlib.sha256(str(BASE).encode()).hexdigest()[:20]
+STATE = BASE / ".runtime.json"
+INDEX_LOCK = threading.Lock()
+SCAN_LOCK = threading.Lock()
+FILES = {}
+RECORDS = {"files": [], "models": []}
+SCAN_INFO = {category: dict(root=str(root), available=True, loading=True,
+                            errors=[], scanned=None, total=0, bytes=0)
+             for category, root in ROOTS.items()}
+NAS_STATUS = {"connected": False, "checked": None}
+MODEL_EXTENSIONS = {".3dm", ".stp", ".step", ".fbx", ".obj", ".dwg", ".dxf",
+                    ".blend", ".gltf", ".glb", ".stl", ".3ds", ".dae", ".skp",
+                    ".max", ".ma", ".mb", ".iges", ".igs", ".3mf", ".ply", ".usd",
+                    ".usda", ".usdc", ".usdz", ".abc", ".bip", ".ksp"}
+THUMBNAIL_LOCK = threading.Semaphore(3)
+MODEL_LOCK = threading.Semaphore(1)
+
+
+@functools.lru_cache(maxsize=3)
+def model_data(path, modified_ns, size):
+    return json.dumps(model_convert.convert(path), separators=(",", ":"), allow_nan=False).encode()
+
+
+@functools.lru_cache(maxsize=512)
+def shell_thumbnail(path, modified_ns=None, size=None):
+    """Ask Windows for a real thumbnail, without substituting a file-type icon."""
+    if os.name != "nt":
+        return None
+    from ctypes import wintypes
+    from PIL import Image
+
+    class Size(ctypes.Structure):
+        _fields_ = [("cx", ctypes.c_long), ("cy", ctypes.c_long)]
+
+    class Bitmap(ctypes.Structure):
+        _fields_ = [("type", ctypes.c_long), ("width", ctypes.c_long),
+                    ("height", ctypes.c_long), ("width_bytes", ctypes.c_long),
+                    ("planes", ctypes.c_ushort), ("bits_pixel", ctypes.c_ushort),
+                    ("bits", ctypes.c_void_p)]
+
+    class BitmapInfoHeader(ctypes.Structure):
+        _fields_ = [("size", wintypes.DWORD), ("width", ctypes.c_long),
+                    ("height", ctypes.c_long), ("planes", wintypes.WORD),
+                    ("bit_count", wintypes.WORD), ("compression", wintypes.DWORD),
+                    ("size_image", wintypes.DWORD), ("x", ctypes.c_long),
+                    ("y", ctypes.c_long), ("used", wintypes.DWORD),
+                    ("important", wintypes.DWORD)]
+
+    ole, shell, gdi, user = ctypes.windll.ole32, ctypes.windll.shell32, ctypes.windll.gdi32, ctypes.windll.user32
+    ole.CoInitializeEx(None, 2)
+    item, bitmap, dc = ctypes.c_void_p(), wintypes.HBITMAP(), None
+    try:
+        iid = (ctypes.c_ubyte * 16).from_buffer_copy(uuid.UUID("bcc18b79-ba16-442f-80c4-8a59c30c463b").bytes_le)
+        shell.SHCreateItemFromParsingName.argtypes = [wintypes.LPCWSTR, ctypes.c_void_p, ctypes.c_void_p, ctypes.POINTER(ctypes.c_void_p)]
+        result = shell.SHCreateItemFromParsingName(str(path), None, ctypes.byref(iid), ctypes.byref(item))
+        if result != 0 or not item:
+            return None
+        vtable = ctypes.cast(item, ctypes.POINTER(ctypes.POINTER(ctypes.c_void_p))).contents
+        get_image = ctypes.WINFUNCTYPE(ctypes.c_long, ctypes.c_void_p, Size, ctypes.c_int, ctypes.POINTER(wintypes.HBITMAP))(vtable[3])
+        if get_image(item, Size(256, 256), 0x8, ctypes.byref(bitmap)) != 0 or not bitmap:
+            return None
+        info = Bitmap()
+        gdi.GetObjectW.argtypes = [ctypes.c_void_p, ctypes.c_int, ctypes.c_void_p]
+        if not gdi.GetObjectW(bitmap, ctypes.sizeof(info), ctypes.byref(info)):
+            return None
+        width, height = info.width, abs(info.height)
+        if not (0 < width <= 2048 and 0 < height <= 2048):
+            return None
+        header = BitmapInfoHeader(ctypes.sizeof(BitmapInfoHeader), width, -height, 1, 32, 0, 0, 0, 0, 0, 0)
+        pixels = (ctypes.c_ubyte * (width * height * 4))()
+        user.GetDC.restype = ctypes.c_void_p
+        dc = user.GetDC(None)
+        gdi.GetDIBits.argtypes = [ctypes.c_void_p, ctypes.c_void_p, wintypes.UINT, wintypes.UINT,
+                                  ctypes.c_void_p, ctypes.c_void_p, wintypes.UINT]
+        if gdi.GetDIBits(dc, bitmap, 0, height, pixels, ctypes.byref(header), 0) != height:
+            return None
+        image = Image.frombytes("RGB", (width, height), bytes(pixels), "raw", "BGRX")
+        output = io.BytesIO()
+        image.save(output, format="PNG")
+        return output.getvalue()
+    finally:
+        if dc:
+            user.ReleaseDC.argtypes = [ctypes.c_void_p, ctypes.c_void_p]
+            user.ReleaseDC(None, dc)
+        if bitmap:
+            gdi.DeleteObject.argtypes = [ctypes.c_void_p]
+            gdi.DeleteObject(bitmap)
+        if item:
+            release = ctypes.WINFUNCTYPE(ctypes.c_ulong, ctypes.c_void_p)(vtable[2])
+            release(item)
+        ole.CoUninitialize()
+
+
+class LocalServer(ThreadingHTTPServer):
+    allow_reuse_address = False
+
+    def server_bind(self):
+        if os.name == "nt":
+            self.socket.setsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE, 1)
+        super().server_bind()
+
+
+def scan(category):
+    if category not in ROOTS:
+        raise ValueError("Unknown category")
+    root = ROOTS[category]
+    with SCAN_LOCK:
+        records, files, errors = [], {}, []
+        available = root.is_dir()
+        if available:
+            def onerror(error):
+                errors.append(str(error))
+
+            for folder, dirs, names in os.walk(root, onerror=onerror, followlinks=False):
+                dirs[:] = [name for name in dirs if not os.path.isjunction(os.path.join(folder, name))]
+                for name in names:
+                    path = Path(folder) / name
+                    if category == "files" and path.suffix.lower() != ".pdf":
+                        continue
+                    if category == "models" and path.suffix.lower() not in MODEL_EXTENSIONS:
+                        continue
+                    try:
+                        if path.is_symlink():
+                            continue
+                        stat = path.stat()
+                        relative = str(path.relative_to(root))
+                        file_id = hashlib.sha256((category + "\0" + relative).encode()).hexdigest()[:32]
+                        files[file_id] = (category, path)
+                        records.append(dict(id=file_id, name=name,
+                                            folder=str(path.parent.relative_to(root)),
+                                            extension=path.suffix.lower(),
+                                            size=stat.st_size, modified=stat.st_mtime))
+                    except OSError as error:
+                        errors.append(str(error))
+        records.sort(key=lambda item: (item["name"].casefold(), item["folder"].casefold()))
+        info = dict(root=str(root), available=available, errors=errors,
+                    scanned=time.time(), total=len(records),
+                    bytes=sum(item["size"] for item in records))
+        with INDEX_LOCK:
+            for key in [key for key, value in FILES.items() if value[0] == category]:
+                del FILES[key]
+            FILES.update(files)
+            RECORDS[category] = records
+            SCAN_INFO[category] = info
+
+
+def check_nas():
+    try:
+        with socket.create_connection((NAS_HOST, 445), timeout=2):
+            connected = True
+    except OSError:
+        connected = False
+    with INDEX_LOCK:
+        NAS_STATUS.update(connected=connected, checked=time.time())
+
+
+def monitor_nas():
+    while True:
+        check_nas()
+        time.sleep(10)
+
+
+class Handler(BaseHTTPRequestHandler):
+    protocol_version = "HTTP/1.1"
+
+    def log_message(self, *_):
+        pass
+
+    def reply(self, status, body=b"", content_type="application/json; charset=utf-8",
+              headers=None, head=False):
+        self.send_response(status)
+        self.send_header("Content-Type", content_type)
+        self.send_header("Content-Length", str(len(body)))
+        self.send_header("Cache-Control", "no-store")
+        self.send_header("X-Content-Type-Options", "nosniff")
+        for key, value in (headers or {}).items():
+            self.send_header(key, value)
+        self.end_headers()
+        if not head and self.command != "HEAD":
+            self.wfile.write(body)
+
+    def json_reply(self, status, data):
+        self.reply(status, json.dumps(data, ensure_ascii=False).encode())
+
+    def allowed(self):
+        # Reject other origins and DNS rebinding while allowing local browser viewers.
+        host = self.headers.get("Host", "")
+        if host != f"127.0.0.1:{self.server.server_port}":
+            self.reply(403)
+            return False
+        origin = self.headers.get("Origin")
+        if origin and origin != f"http://{host}":
+            self.reply(403)
+            return False
+        return True
+
+    def do_HEAD(self):
+        self.do_GET(head=True)
+
+    def do_GET(self, head=False):
+        if not self.allowed():
+            return
+        route = urllib.parse.urlsplit(self.path).path
+        if route == "/api/health":
+            self.json_reply(200, dict(app=APP_ID))
+        elif route == "/api/files":
+            category = urllib.parse.parse_qs(urllib.parse.urlsplit(self.path).query).get("category", ["files"])[0]
+            with INDEX_LOCK:
+                if category not in SCAN_INFO:
+                    self.json_reply(404, {"error": "目录不存在"})
+                    return
+                data = dict(files=RECORDS[category], **SCAN_INFO[category])
+            self.json_reply(200, data)
+        elif route == "/api/nas":
+            with INDEX_LOCK:
+                data = dict(NAS_STATUS, host=NAS_HOST)
+            self.json_reply(200, data)
+        elif route.startswith("/api/thumbnail/"):
+            self.thumbnail(route.split("/")[3], head)
+        elif route.startswith("/api/model/"):
+            self.model(route.split("/")[3], head)
+        elif route.startswith("/api/content/"):
+            self.content(route.split("/")[3], head, preview=True)
+        elif route.startswith("/pdf/"):
+            download = urllib.parse.parse_qs(urllib.parse.urlsplit(self.path).query).get("download") == ["1"]
+            self.content(route.split("/")[2], head, download=download)
+        elif route in ("/", "/app.js", "/style.css", "/lucide.min.js",
+                       "/viewer.html", "/viewer.js", "/pdf.mjs", "/pdf.worker.mjs",
+                       "/model_viewer.js", "/three.module.js", "/three.core.js", "/OrbitControls.js"):
+            path = BASE / ("index.html" if route == "/" else route[1:])
+            if path.is_file():
+                self.reply(200, path.read_bytes(),
+                           mimetypes.guess_type(path)[0] or "application/octet-stream",
+                           head=head)
+            else:
+                self.reply(404)
+        else:
+            self.reply(404)
+
+    def do_POST(self):
+        if not self.allowed():
+            return
+        parsed = urllib.parse.urlsplit(self.path)
+        if parsed.path != "/api/refresh":
+            self.reply(404)
+            return
+        category = urllib.parse.parse_qs(parsed.query).get("category", ["files"])[0]
+        if category not in ROOTS:
+            self.json_reply(404, {"error": "目录不存在"})
+            return
+        scan(category)
+        self.json_reply(200, dict(ok=True))
+
+    def model(self, file_id, head=False):
+        with INDEX_LOCK:
+            item = FILES.get(file_id)
+        if not item or item[0] != "models":
+            self.reply(404, head=head)
+            return
+        category, path = item
+        try:
+            if path.suffix.lower() not in {".3dm", ".stp", ".step"}:
+                raise ValueError("暂不支持此模型格式的三维预览")
+            if not path.resolve().is_relative_to(ROOTS[category].resolve()):
+                self.reply(403, head=head)
+                return
+            stat = path.stat()
+            with MODEL_LOCK:
+                data = model_data(path, stat.st_mtime_ns, stat.st_size)
+            self.reply(200, data, head=head)
+        except Exception as error:
+            self.json_reply(422, {"error": str(error)})
+
+    def thumbnail(self, file_id, head=False):
+        with INDEX_LOCK:
+            item = FILES.get(file_id)
+        if not item or item[0] != "models":
+            self.reply(404, head=head)
+            return
+        category, path = item
+        try:
+            if not path.resolve().is_relative_to(ROOTS[category].resolve()) or not path.is_file():
+                self.reply(404, head=head)
+                return
+            stat = path.stat()
+            with THUMBNAIL_LOCK:
+                image = shell_thumbnail(path, stat.st_mtime_ns, stat.st_size)
+            if image:
+                self.reply(200, image, "image/png", head=head)
+            else:
+                self.reply(404, head=head)
+        except (OSError, ValueError):
+            self.reply(404, head=head)
+
+    def content(self, file_id, head, download=False, preview=False):
+        with INDEX_LOCK:
+            item = FILES.get(file_id)
+        if not item:
+            self.json_reply(404, dict(error="文件未找到，请刷新列表。"))
+            return
+        category, path = item
+        extension = path.suffix.lower()
+        if preview and extension not in {".pdf", ".jpg", ".jpeg", ".png", ".gif", ".webp", ".bmp"}:
+            self.reply(403)
+            return
+        try:
+            if not path.resolve().is_relative_to(ROOTS[category].resolve()):
+                self.reply(403)
+                return
+            stream = path.open("rb")
+        except OSError:
+            self.json_reply(404, dict(error="文件已移动、删除或磁盘暂不可用。"))
+            return
+        with stream:
+            size = os.fstat(stream.fileno()).st_size
+            start, end, status = 0, size - 1, 200
+            range_value = self.headers.get("Range")
+            if range_value:
+                match = re.fullmatch(r"bytes=(\d*)-(\d*)", range_value)
+                if not match or not any(match.groups()):
+                    self.reply(416, headers={"Content-Range": f"bytes */{size}"})
+                    return
+                first, last = match.groups()
+                if first:
+                    start = int(first)
+                    end = min(int(last), size - 1) if last else size - 1
+                else:
+                    start = max(0, size - int(last))
+                if start >= size or start > end:
+                    self.reply(416, headers={"Content-Range": f"bytes */{size}"})
+                    return
+                status = 206
+            self.send_response(status)
+            # Internal data requests must not be claimed by PDF browser integrations.
+            content_type = ("application/octet-stream" if extension == ".pdf" else
+                            mimetypes.guess_type(path.name)[0] or "application/octet-stream")
+            self.send_header("Content-Type", content_type if preview else "application/octet-stream")
+            self.send_header("X-Content-Type-Options", "nosniff")
+            self.send_header("Content-Length", str(max(0, end - start + 1)))
+            self.send_header("Accept-Ranges", "bytes")
+            self.send_header("Cache-Control", "private, max-age=0, must-revalidate")
+            if not preview:
+                self.send_header("Content-Disposition",
+                                 ("attachment" if download else "inline") +
+                                 "; filename*=UTF-8''" + urllib.parse.quote(path.name))
+            if status == 206:
+                self.send_header("Content-Range", f"bytes {start}-{end}/{size}")
+            self.end_headers()
+            if head:
+                return
+            stream.seek(start)
+            remaining = end - start + 1
+            try:
+                while remaining > 0:
+                    block = stream.read(min(256 * 1024, remaining))
+                    if not block:
+                        break
+                    self.wfile.write(block)
+                    remaining -= len(block)
+            except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError):
+                pass
+
+
+def existing_url():
+    try:
+        state = json.loads(STATE.read_text())
+        url = state["url"]
+        if not re.fullmatch(r"http://127\.0\.0\.1:\d+/", url):
+            return None
+        with urllib.request.urlopen(url + "api/health", timeout=1) as response:
+            if json.load(response).get("app") == APP_ID:
+                return url
+    except (OSError, ValueError, KeyError):
+        pass
+    return None
+
+
+def main():
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--open", action="store_true")
+    args = parser.parse_args()
+    # Serialize startup across rapid repeated shortcut launches.
+    lock = (BASE / ".startup.lock").open("a+b")
+    if os.name == "nt":
+        import msvcrt
+        lock.seek(0)
+        lock.write(b"0")
+        lock.flush()
+        lock.seek(0)
+        msvcrt.locking(lock.fileno(), msvcrt.LK_LOCK, 1)
+    url = existing_url()
+    if url:
+        lock.close()
+        if args.open:
+            webbrowser.open(url)
+        return
+    try:
+        server = LocalServer(("127.0.0.1", 8765), Handler)
+    except OSError:
+        server = LocalServer(("127.0.0.1", 0), Handler)
+    url = f"http://127.0.0.1:{server.server_port}/"
+    for category in ROOTS:
+        scan(category)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    temporary = STATE.with_suffix(".tmp")
+    temporary.write_text(json.dumps(dict(url=url, pid=os.getpid())))
+    temporary.replace(STATE)
+    lock.close()
+    if args.open:
+        webbrowser.open(url)
+    try:
+        thread.join()
+    except KeyboardInterrupt:
+        server.shutdown()
+
+
+if __name__ == "__main__":
+    main()

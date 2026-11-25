@@ -1,0 +1,7 @@
+__pycache__/
+*.py[cod]
+.runtime.json
+.startup.lock
+build/
+dist/
+*.spec

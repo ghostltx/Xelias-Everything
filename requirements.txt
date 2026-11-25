@@ -1,0 +1,4 @@
+pywebview==6.2.1
+Pillow==12.2.0
+rhino3dm==8.35.0
+cadquery-ocp==8.0.1.1.0
