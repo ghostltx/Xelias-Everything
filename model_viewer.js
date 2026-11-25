@@ -1,5 +1,6 @@
 import * as THREE from "three";
 import { OrbitControls } from "/OrbitControls.js";
+import { RoomEnvironment } from "/RoomEnvironment.js";
 
 export function createModelViewer(container, data) {
   const scene = new THREE.Scene();
@@ -9,6 +10,15 @@ export function createModelViewer(container, data) {
   const renderer = new THREE.WebGLRenderer({ antialias: true });
   renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
   renderer.outputColorSpace = THREE.SRGBColorSpace;
+  renderer.shadowMap.enabled = true;
+  renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+  const room = new RoomEnvironment();
+  const pmrem = new THREE.PMREMGenerator(renderer);
+  const environment = pmrem.fromScene(room, 0.04);
+  scene.environment = environment.texture;
+  scene.environmentIntensity = 0.8;
+  room.dispose();
+  pmrem.dispose();
   container.prepend(renderer.domElement);
   const controls = new OrbitControls(camera, renderer.domElement);
   controls.enableDamping = true;
@@ -20,14 +30,24 @@ export function createModelViewer(container, data) {
   const center = geometry.boundingBox.getCenter(new THREE.Vector3());
   const dimensions = geometry.boundingBox.getSize(new THREE.Vector3());
   const radius = Math.max(dimensions.length() / 2, .001);
-  const material = new THREE.MeshStandardMaterial({ color: 0xb7c4bc, roughness: .75, metalness: .08, side: THREE.DoubleSide });
+  const material = new THREE.MeshStandardMaterial({ color: 0xc5cdc9, roughness: .82, metalness: .03, side: THREE.DoubleSide });
   const mesh = new THREE.Mesh(geometry, material);
   mesh.position.sub(center);
+  mesh.castShadow = true;
+  mesh.receiveShadow = true;
   scene.add(mesh);
-  scene.add(new THREE.HemisphereLight(0xf1fff6, 0x35413e, 2.1));
-  const light = new THREE.DirectionalLight(0xffffff, 2.2);
-  light.position.set(2, -3, 5);
-  scene.add(light);
+  scene.add(new THREE.HemisphereLight(0xe8f1ff, 0x44484a, 1.1));
+  const sun = new THREE.DirectionalLight(0xffe8bb, 1.7);
+  sun.position.set(radius * 2, -radius * 3, radius * 5);
+  sun.castShadow = true;
+  sun.shadow.mapSize.set(2048, 2048);
+  sun.shadow.camera.left = sun.shadow.camera.bottom = -radius * 1.4;
+  sun.shadow.camera.right = sun.shadow.camera.top = radius * 1.4;
+  sun.shadow.camera.near = radius * .01;
+  sun.shadow.camera.far = radius * 12;
+  sun.shadow.normalBias = radius * .0003;
+  sun.shadow.bias = -.0001;
+  scene.add(sun);
   controls.target.set(0, 0, 0);
   function fit() {
     const aspect = Math.max(container.clientWidth / Math.max(container.clientHeight, 1), .1);
@@ -60,12 +80,28 @@ export function createModelViewer(container, data) {
   draw();
   return {
     fit,
+    setSun(enabled, strength) {
+      sun.intensity = enabled ? strength : 0;
+    },
+    setMaterial(preset, color) {
+      const presets = {
+        matte: { roughness: .82, metalness: .03 },
+        metal: { roughness: .3, metalness: .85 },
+        plastic: { roughness: .34, metalness: .03 },
+        ceramic: { roughness: .17, metalness: .02 }
+      };
+      const selected = presets[preset] || presets.matte;
+      material.roughness = selected.roughness;
+      material.metalness = selected.metalness;
+      material.color.set(color);
+    },
     dispose() {
       cancelAnimationFrame(frame);
       observer.disconnect();
       controls.dispose();
       geometry.dispose();
       material.dispose();
+      environment.dispose();
       renderer.dispose();
       renderer.domElement.remove();
     }

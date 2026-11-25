@@ -1,6 +1,11 @@
 const $ = (id) => document.getElementById(id);
 let files = [], selected = null, selectionVersion = 0, category = "files", loadVersion = 0;
 let modelViewer = null, modelAbort = null;
+function updateModelAppearance() {
+  if (!modelViewer) return;
+  modelViewer.setSun($("model-sun").getAttribute("aria-pressed") === "true", Number($("sun-strength").value));
+  modelViewer.setMaterial($("model-material").value, $("model-color").value);
+}
 function clearModel() {
   modelAbort?.abort();
   modelAbort = null;
@@ -139,6 +144,7 @@ async function selectFile(file) {
       if (!response.ok) throw new Error(data.error || "模型读取失败");
       if (version !== selectionVersion) return;
       modelViewer = viewer.createModelViewer($("model-preview"), data);
+      updateModelAppearance();
       $("model-message").textContent = "";
     } catch (error) {
       if (version !== selectionVersion || error.name === "AbortError") return;
@@ -258,6 +264,14 @@ $("clear").addEventListener("click", () => { $("query").value = ""; render(); $(
 $("refresh").addEventListener("click", () => load(true));
 $("close-pdf").addEventListener("click", closePreview);
 $("model-fit").addEventListener("click", () => modelViewer?.fit());
+$("model-sun").addEventListener("click", () => {
+  const button = $("model-sun");
+  button.setAttribute("aria-pressed", String(button.getAttribute("aria-pressed") !== "true"));
+  updateModelAppearance();
+});
+$("sun-strength").addEventListener("input", updateModelAppearance);
+$("model-material").addEventListener("change", updateModelAppearance);
+$("model-color").addEventListener("input", updateModelAppearance);
 icons();
 load();
 updateNas();

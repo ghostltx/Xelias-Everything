@@ -251,7 +251,8 @@ class Handler(BaseHTTPRequestHandler):
             self.content(route.split("/")[2], head, download=download)
         elif route in ("/", "/app.js", "/style.css", "/lucide.min.js",
                        "/viewer.html", "/viewer.js", "/pdf.mjs", "/pdf.worker.mjs",
-                       "/model_viewer.js", "/three.module.js", "/three.core.js", "/OrbitControls.js"):
+                       "/model_viewer.js", "/three.module.js", "/three.core.js", "/OrbitControls.js",
+                       "/RoomEnvironment.js"):
             path = BASE / ("index.html" if route == "/" else route[1:])
             if path.is_file():
                 self.reply(200, path.read_bytes(),
