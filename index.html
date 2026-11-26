@@ -21,11 +21,11 @@
       <input id="query" aria-label="搜索文件名" placeholder="搜索文件名…" autocomplete="off" type="search" autofocus>
       <button id="clear" class="icon-button" title="清空搜索" aria-label="清空搜索" hidden><i data-lucide="x"></i></button>
     </div>
-    <div class="header-actions"><span id="nas" class="nas-status" role="status" title="正在检测 NAS"><span class="nas-dot"></span>NAS</span><button id="refresh" class="secondary"><i data-lucide="refresh-cw"></i><span>刷新列表</span></button></div>
+    <div class="header-actions"><button id="install-update" class="update-ready" title="更新已准备好，点击重启并安装" aria-label="更新已准备好，点击重启并安装" hidden><i data-lucide="arrow-up"></i></button><span id="nas" class="nas-status" role="status" title="正在检测 NAS"><span class="nas-dot"></span>NAS</span><button id="refresh" class="secondary"><i data-lucide="refresh-cw"></i><span>刷新列表</span></button></div>
   </header>
   <section class="search-band">
     <div class="source"><span id="source" hidden></span><span id="total"></span></div>
-    <div class="search-meta"><span id="count" aria-live="polite">正在读取文件列表…</span><label class="sort-label">排序<select id="sort" aria-label="排序"><option value="name">文件名</option><option value="modified">最近修改</option><option value="size">文件大小</option></select></label></div>
+    <div class="search-meta"><span id="count" aria-live="polite">全部文件</span><div id="load-status" class="load-status" role="status" hidden><span>正在读取文件列表</span><div class="progress-track" role="progressbar" aria-label="正在读取文件列表" aria-valuetext="正在扫描"></div></div><label class="sort-label">排序<select id="sort" aria-label="排序"><option value="name">文件名</option><option value="modified">最近修改</option><option value="size">文件大小</option></select></label></div>
     <div id="notice" role="status" hidden></div>
   </section>
   <main>
@@ -37,7 +37,11 @@
         <div id="pdf-error" role="alert" hidden></div>
         <div id="file-details" class="file-details" hidden><i data-lucide="file"></i><strong id="detail-type"></strong><span id="detail-size"></span></div>
         <div id="model-preview" class="model-preview" hidden>
-          <div id="model-message" role="status">正在加载模型…</div>
+          <div id="model-loading" class="model-loading" role="status">
+            <span id="model-message">正在读取模型…</span>
+            <div class="model-progress" role="progressbar" aria-label="正在读取模型" aria-valuetext="转换处理中"><span></span></div>
+          </div>
+          <div id="model-error" class="model-error" role="alert" hidden></div>
           <div class="model-controls" aria-label="模型外观">
             <button id="model-sun" class="icon-button" type="button" title="阳光" aria-label="阳光" aria-pressed="true"><i data-lucide="sun"></i></button>
             <input id="sun-strength" type="range" min="0" max="3" step="0.1" value="1.7" title="阳光强度" aria-label="阳光强度">

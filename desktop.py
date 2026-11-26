@@ -1,13 +1,28 @@
 import os
+import ctypes
 from pathlib import Path
 import shutil
 import threading
 
 import webview
 import server
+import updater
 
 
 class Api:
+    def update_status(self):
+        return updater.get_status()
+
+    def check_update(self):
+        updater.start_check()
+        return updater.get_status()
+
+    def install_update(self):
+        result = updater.apply_pending()
+        if result["ok"]:
+            webview.windows[0].destroy()
+        return result
+
     def save_file(self, file_id):
         with server.INDEX_LOCK:
             item = server.FILES.get(file_id)
@@ -45,6 +60,28 @@ class Api:
 
 
 def main():
+    kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+    kernel32.CreateMutexW.argtypes = (ctypes.c_void_p, ctypes.c_bool, ctypes.c_wchar_p)
+    kernel32.CreateMutexW.restype = ctypes.c_void_p
+    kernel32.CloseHandle.argtypes = (ctypes.c_void_p,)
+    mutex_name = f"Local\\FileModelDesktop-{server.APP_ID}"
+    ctypes.set_last_error(0)
+    mutex = kernel32.CreateMutexW(None, False, mutex_name)
+    if not mutex:
+        raise ctypes.WinError(ctypes.get_last_error())
+    if ctypes.get_last_error() == 183:
+        kernel32.CloseHandle(mutex)
+        return
+
+    if updater.pending_update():
+        result = updater.apply_pending()
+        if result["ok"]:
+            kernel32.CloseHandle(mutex)
+            return
+        updater.set_status("error", f"更新安装失败：{result['error']}")
+    else:
+        updater.start_check()
+
     def scan_directories():
         for category in server.ROOTS:
             server.scan(category)
@@ -62,7 +99,10 @@ def main():
     finally:
         http.shutdown()
         http.server_close()
+        kernel32.CloseHandle(mutex)
 
 
 if __name__ == "__main__":
+    import multiprocessing
+    multiprocessing.freeze_support()
     main()

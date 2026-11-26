@@ -5,7 +5,9 @@ import hashlib
 import io
 import json
 import mimetypes
+import multiprocessing
 import os
+from collections import OrderedDict
 from pathlib import Path
 import re
 import socket
@@ -17,6 +19,19 @@ import urllib.request
 import uuid
 import webbrowser
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+
+_DLL_SEARCH_HANDLES = []
+if not getattr(sys, "frozen", False):
+    _MODEL_DEPS = Path(__file__).resolve().parent.parent / "model-deps"
+    if _MODEL_DEPS.is_dir():
+        sys.path.insert(0, str(_MODEL_DEPS))
+        for _dll_dir in (_MODEL_DEPS / "cadquery_ocp.libs", _MODEL_DEPS / "vtk.libs"):
+            if _dll_dir.is_dir():
+                os.environ["PATH"] = str(_dll_dir) + os.pathsep + os.environ.get("PATH", "")
+                if hasattr(os, "add_dll_directory"):
+                    _DLL_SEARCH_HANDLES.append(os.add_dll_directory(str(_dll_dir)))
+
 import model_convert
 
 
@@ -38,12 +53,97 @@ MODEL_EXTENSIONS = {".3dm", ".stp", ".step", ".fbx", ".obj", ".dwg", ".dxf",
                     ".max", ".ma", ".mb", ".iges", ".igs", ".3mf", ".ply", ".usd",
                     ".usda", ".usdc", ".usdz", ".abc", ".bip", ".ksp"}
 THUMBNAIL_LOCK = threading.Semaphore(3)
-MODEL_LOCK = threading.Semaphore(1)
+MODEL_LOCK = threading.Lock()
+MODEL_CACHE = OrderedDict()
+MODEL_ACTIVE = {"job": None, "process": None}
+MODEL_CANCELLED = set()
 
 
-@functools.lru_cache(maxsize=3)
-def model_data(path, modified_ns, size):
-    return json.dumps(model_convert.convert(path), separators=(",", ":"), allow_nan=False).encode()
+def _model_conversion_worker(connection, path):
+    try:
+        result = {"data": model_convert.convert(path)}
+    except Exception as error:
+        result = {"error": str(error)}
+    try:
+        connection.send_bytes(json.dumps(result, separators=(",", ":"), allow_nan=False).encode())
+    finally:
+        connection.close()
+
+
+class ModelConversionCancelled(Exception):
+    pass
+
+
+def cancel_model(job):
+    if not job:
+        return
+    with MODEL_LOCK:
+        MODEL_CANCELLED.add(job)
+        if len(MODEL_CANCELLED) > 256:
+            MODEL_CANCELLED.pop()
+        if MODEL_ACTIVE["job"] == job and MODEL_ACTIVE["process"] is not None:
+            process = MODEL_ACTIVE["process"]
+            process.terminate()
+            process.join()
+
+
+def model_data(path, modified_ns, size, job):
+    key = (str(path), modified_ns, size)
+    with MODEL_LOCK:
+        if job in MODEL_CANCELLED:
+            MODEL_CANCELLED.discard(job)
+            raise ModelConversionCancelled()
+        cached = MODEL_CACHE.get(key)
+        if cached is not None:
+            MODEL_CACHE.move_to_end(key)
+            return cached
+        if MODEL_ACTIVE["process"] is not None:
+            previous = MODEL_ACTIVE["process"]
+            previous.terminate()
+            previous.join()
+
+        context = multiprocessing.get_context("spawn")
+        receive, send = context.Pipe(duplex=False)
+        process = context.Process(target=_model_conversion_worker,
+                                  args=(send, str(path)), daemon=True)
+        MODEL_ACTIVE.update(job=job, process=process)
+        process.start()
+        send.close()
+
+    try:
+        while process.is_alive():
+            if receive.poll(0.1):
+                break
+        if receive.poll():
+            result = json.loads(receive.recv_bytes())
+        else:
+            process.join()
+            with MODEL_LOCK:
+                if job in MODEL_CANCELLED:
+                    raise ModelConversionCancelled()
+            raise RuntimeError("模型转换进程意外退出")
+        process.join()
+        with MODEL_LOCK:
+            if job in MODEL_CANCELLED:
+                raise ModelConversionCancelled()
+        if "error" in result:
+            raise ValueError(result["error"])
+        data = json.dumps(result["data"], separators=(",", ":"), allow_nan=False).encode()
+        with MODEL_LOCK:
+            MODEL_CACHE[key] = data
+            MODEL_CACHE.move_to_end(key)
+            while len(MODEL_CACHE) > 3:
+                MODEL_CACHE.popitem(last=False)
+        return data
+    finally:
+        receive.close()
+        if process.is_alive():
+            process.terminate()
+            process.join()
+        with MODEL_LOCK:
+            if MODEL_ACTIVE["process"] is process:
+                MODEL_ACTIVE.update(job=None, process=None)
+            MODEL_CANCELLED.discard(job)
 
 
 @functools.lru_cache(maxsize=512)
@@ -243,7 +343,8 @@ class Handler(BaseHTTPRequestHandler):
         elif route.startswith("/api/thumbnail/"):
             self.thumbnail(route.split("/")[3], head)
         elif route.startswith("/api/model/"):
-            self.model(route.split("/")[3], head)
+            job = urllib.parse.parse_qs(urllib.parse.urlsplit(self.path).query).get("job", [""])[0]
+            self.model(route.split("/")[3], head, job)
         elif route.startswith("/api/content/"):
             self.content(route.split("/")[3], head, preview=True)
         elif route.startswith("/pdf/"):
@@ -268,6 +369,11 @@ class Handler(BaseHTTPRequestHandler):
             return
         parsed = urllib.parse.urlsplit(self.path)
         if parsed.path != "/api/refresh":
+            if parsed.path == "/api/model/cancel":
+                job = urllib.parse.parse_qs(parsed.query).get("job", [""])[0]
+                cancel_model(job)
+                self.json_reply(200, dict(ok=True))
+                return
             self.reply(404)
             return
         category = urllib.parse.parse_qs(parsed.query).get("category", ["files"])[0]
@@ -277,7 +383,7 @@ class Handler(BaseHTTPRequestHandler):
         scan(category)
         self.json_reply(200, dict(ok=True))
 
-    def model(self, file_id, head=False):
+    def model(self, file_id, head=False, job=""):
         with INDEX_LOCK:
             item = FILES.get(file_id)
         if not item or item[0] != "models":
@@ -291,9 +397,10 @@ class Handler(BaseHTTPRequestHandler):
                 self.reply(403, head=head)
                 return
             stat = path.stat()
-            with MODEL_LOCK:
-                data = model_data(path, stat.st_mtime_ns, stat.st_size)
+            data = model_data(path, stat.st_mtime_ns, stat.st_size, job)
             self.reply(200, data, head=head)
+        except ModelConversionCancelled:
+            return
         except Exception as error:
             self.json_reply(422, {"error": str(error)})
 

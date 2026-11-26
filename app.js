@@ -1,12 +1,16 @@
 const $ = (id) => document.getElementById(id);
 let files = [], selected = null, selectionVersion = 0, category = "files", loadVersion = 0;
-let modelViewer = null, modelAbort = null;
+let modelViewer = null, modelAbort = null, modelJob = null;
 function updateModelAppearance() {
   if (!modelViewer) return;
   modelViewer.setSun($("model-sun").getAttribute("aria-pressed") === "true", Number($("sun-strength").value));
   modelViewer.setMaterial($("model-material").value, $("model-color").value);
 }
 function clearModel() {
+  if (modelJob) {
+    fetch(`/api/model/cancel?job=${encodeURIComponent(modelJob)}`, {method: "POST", keepalive: true}).catch(() => {});
+    modelJob = null;
+  }
   modelAbort?.abort();
   modelAbort = null;
   modelViewer?.dispose();
@@ -123,6 +127,7 @@ async function selectFile(file) {
   $("selected-name").textContent = file.name;
   $("selected-folder").textContent = file.folder === "." ? "根目录" : file.folder;
   $("pdf-error").hidden = true;
+  $("model-error").hidden = true;
   $("pdf-frame").src = "about:blank";
   $("pdf-frame").hidden = true;
   $("image-preview").hidden = true;
@@ -133,11 +138,13 @@ async function selectFile(file) {
   const isImage = [".jpg", ".jpeg", ".png", ".gif", ".webp", ".bmp"].includes(extension);
   if ([".3dm", ".stp", ".step"].includes(extension)) {
     $("model-preview").hidden = false;
-    $("model-message").textContent = "正在加载模型，较大的文件可能需要一些时间…";
+      $("model-loading").hidden = false;
+      $("model-message").textContent = "正在读取模型，较大的文件可能需要一些时间…";
     modelAbort = new AbortController();
+    modelJob = crypto.randomUUID();
     try {
       const [response, viewer] = await Promise.all([
-        fetch(`/api/model/${file.id}`, { signal: modelAbort.signal }),
+        fetch(`/api/model/${file.id}?job=${encodeURIComponent(modelJob)}`, { signal: modelAbort.signal }),
         import("/model_viewer.js")
       ]);
       const data = await response.json();
@@ -145,10 +152,12 @@ async function selectFile(file) {
       if (version !== selectionVersion) return;
       modelViewer = viewer.createModelViewer($("model-preview"), data);
       updateModelAppearance();
-      $("model-message").textContent = "";
+        $("model-loading").hidden = true;
     } catch (error) {
       if (version !== selectionVersion || error.name === "AbortError") return;
-      $("model-message").textContent = `无法预览模型：${error.message}`;
+        $("model-loading").hidden = true;
+        $("model-error").textContent = `无法预览模型：${error.message}`;
+        $("model-error").hidden = false;
     }
     return;
   }
@@ -179,6 +188,9 @@ async function selectFile(file) {
 async function load(refresh = false) {
   const version = ++loadVersion;
   const activeCategory = category;
+  let scanning = true;
+  $("count").textContent = "";
+  $("load-status").hidden = false;
   $("refresh").disabled = true;
   $("refresh").classList.add("busy");
   $("notice").hidden = true;
@@ -192,12 +204,13 @@ async function load(refresh = false) {
     const data = await response.json();
     if (version !== loadVersion) return;
     if (data.loading) {
+      scanning = true;
       $("source").textContent = data.root;
       $("total").textContent = "";
-      $("count").textContent = "正在读取文件列表…";
       setTimeout(() => { if (version === loadVersion) load(); }, 1200);
       return;
     }
+    scanning = false;
     files = data.files;
     $("source").textContent = data.root;
     $("total").textContent = `${files.length} 个文件 · ${sizeText(data.bytes)}`;
@@ -210,11 +223,13 @@ async function load(refresh = false) {
     render();
   } catch (error) {
     if (version !== loadVersion) return;
+    scanning = false;
     $("notice").textContent = error.message;
     $("notice").hidden = false;
     render();
   } finally {
     if (version === loadVersion) {
+      if (!scanning) $("load-status").hidden = true;
       $("refresh").disabled = false;
       $("refresh").classList.remove("busy");
     }
@@ -262,6 +277,24 @@ $("query").addEventListener("input", render);
 $("sort").addEventListener("change", render);
 $("clear").addEventListener("click", () => { $("query").value = ""; render(); $("query").focus(); });
 $("refresh").addEventListener("click", () => load(true));
+let updateTimer;
+async function refreshUpdateStatus() {
+  if (!window.pywebview?.api) return;
+  try {
+    const status = await window.pywebview.api.update_status();
+    const active = ["checking", "downloading", "preparing"].includes(status.state);
+    $("install-update").hidden = status.state !== "ready";
+    clearTimeout(updateTimer);
+    if (active) updateTimer = setTimeout(refreshUpdateStatus, 800);
+  } catch { /* The next launch will retry the update check. */ }
+}
+$("install-update").addEventListener("click", async () => {
+  try {
+    const result = await window.pywebview.api.install_update();
+    if (!result.ok) alert(`更新安装失败：${result.error}`);
+  } catch (error) { alert(`更新安装失败：${error.message}`); }
+});
+window.addEventListener("pywebviewready", () => refreshUpdateStatus());
 $("close-pdf").addEventListener("click", closePreview);
 $("model-fit").addEventListener("click", () => modelViewer?.fit());
 $("model-sun").addEventListener("click", () => {
