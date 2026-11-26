@@ -73,14 +73,18 @@ def main():
         kernel32.CloseHandle(mutex)
         return
 
-    if updater.pending_update():
-        result = updater.apply_pending()
-        if result["ok"]:
-            kernel32.CloseHandle(mutex)
-            return
-        updater.set_status("error", f"更新安装失败：{result['error']}")
-    else:
-        updater.start_check()
+    test_build = (server.BASE / ".local-test-build").exists()
+    if not test_build:
+        if updater.pending_update():
+            result = updater.apply_pending()
+            if result["ok"]:
+                kernel32.CloseHandle(mutex)
+                return
+            updater.set_status("error", f"更新安装失败：{result['error']}")
+        else:
+            updater.start_check()
+
+    server.load_index()
 
     def scan_directories():
         for category in server.ROOTS:

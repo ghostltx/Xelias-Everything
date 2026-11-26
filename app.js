@@ -215,12 +215,17 @@ async function load(refresh = false) {
     $("source").textContent = data.root;
     $("total").textContent = `${files.length} 个文件 · ${sizeText(data.bytes)}`;
     if (selected && !files.some((file) => file.id === selected.id)) closePreview();
-    if (!data.available) throw new Error("源目录暂不可用，请检查 O: 盘连接后刷新。");
-    if (data.errors.length) {
+    if (!data.available) {
+      $("notice").textContent = "源目录暂不可用，显示上次保存的列表。请检查 O: 盘连接后刷新。";
+      $("notice").hidden = false;
+    } else if (data.errors.length) {
       $("notice").textContent = `已读取 ${files.length} 个文件，另有 ${data.errors.length} 处无法访问。`;
       $("notice").hidden = false;
     }
     render();
+    if (data.syncing) {
+      setTimeout(() => { if (version === loadVersion) load(); }, 1200);
+    }
   } catch (error) {
     if (version !== loadVersion) return;
     scanning = false;

@@ -8,9 +8,11 @@ import mimetypes
 import multiprocessing
 import os
 from collections import OrderedDict
+from contextlib import closing
 from pathlib import Path
 import re
 import socket
+import sqlite3
 import threading
 import time
 import sys
@@ -45,7 +47,7 @@ SCAN_LOCK = threading.Lock()
 FILES = {}
 RECORDS = {"files": [], "models": []}
 SCAN_INFO = {category: dict(root=str(root), available=True, loading=True,
-                            errors=[], scanned=None, total=0, bytes=0)
+                            syncing=True, errors=[], scanned=None, total=0, bytes=0)
              for category, root in ROOTS.items()}
 NAS_STATUS = {"connected": False, "checked": None}
 MODEL_EXTENSIONS = {".3dm", ".stp", ".step", ".fbx", ".obj", ".dwg", ".dxf",
@@ -57,6 +59,45 @@ MODEL_LOCK = threading.Lock()
 MODEL_CACHE = OrderedDict()
 MODEL_ACTIVE = {"job": None, "process": None}
 MODEL_CANCELLED = set()
+
+INDEX_PATH = Path(os.environ.get("LOCALAPPDATA", str(Path.home()))) / "FileModelLibrary" / "index.sqlite3"
+
+
+def index_connection():
+    INDEX_PATH.parent.mkdir(parents=True, exist_ok=True)
+    connection = sqlite3.connect(INDEX_PATH, timeout=10)
+    connection.execute("CREATE TABLE IF NOT EXISTS snapshots (category TEXT PRIMARY KEY, root TEXT NOT NULL, data TEXT NOT NULL, scanned REAL NOT NULL)")
+    return connection
+
+
+def load_index():
+    try:
+        with closing(index_connection()) as connection:
+            rows = connection.execute("SELECT category, root, data, scanned FROM snapshots").fetchall()
+        with INDEX_LOCK:
+            for category, root, data, scanned in rows:
+                if category not in ROOTS or root != str(ROOTS[category]):
+                    continue
+                records = json.loads(data)
+                paths = {record["id"]: (category, ROOTS[category] / record["folder"] / record["name"])
+                         for record in records}
+                FILES.update(paths)
+                RECORDS[category] = records
+                SCAN_INFO[category] = dict(root=root, available=True, loading=False, syncing=True,
+                                           errors=[], scanned=scanned, total=len(records),
+                                           bytes=sum(record["size"] for record in records))
+    except (OSError, sqlite3.Error, ValueError, TypeError, KeyError):
+        pass
+
+
+def save_index(category, records, scanned):
+    try:
+        with closing(index_connection()) as connection:
+            with connection:
+                connection.execute("INSERT OR REPLACE INTO snapshots (category, root, data, scanned) VALUES (?, ?, ?, ?)",
+                                   (category, str(ROOTS[category]), json.dumps(records, ensure_ascii=False), scanned))
+    except (OSError, sqlite3.Error):
+        pass
 
 
 def _model_conversion_worker(connection, path):
@@ -258,9 +299,16 @@ def scan(category):
                     except OSError as error:
                         errors.append(str(error))
         records.sort(key=lambda item: (item["name"].casefold(), item["folder"].casefold()))
-        info = dict(root=str(root), available=available, errors=errors,
+        info = dict(root=str(root), available=available, loading=False, syncing=False, errors=errors,
                     scanned=time.time(), total=len(records),
                     bytes=sum(item["size"] for item in records))
+        if not available or errors:
+            with INDEX_LOCK:
+                if SCAN_INFO[category].get("scanned") is not None:
+                    SCAN_INFO[category].update(available=available, loading=False, syncing=False, errors=errors)
+                    return
+        if available and not errors:
+            save_index(category, records, info["scanned"])
         with INDEX_LOCK:
             for key in [key for key, value in FILES.items() if value[0] == category]:
                 del FILES[key]
@@ -532,6 +580,7 @@ def main():
     except OSError:
         server = LocalServer(("127.0.0.1", 0), Handler)
     url = f"http://127.0.0.1:{server.server_port}/"
+    load_index()
     for category in ROOTS:
         scan(category)
     thread = threading.Thread(target=server.serve_forever, daemon=True)
