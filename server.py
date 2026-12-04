@@ -60,7 +60,8 @@ MODEL_CACHE = OrderedDict()
 MODEL_ACTIVE = {"job": None, "process": None}
 MODEL_CANCELLED = set()
 
-INDEX_PATH = Path(os.environ.get("LOCALAPPDATA", str(Path.home()))) / "FileModelLibrary" / "index.sqlite3"
+APP_DIR = Path(sys.executable).resolve().parent if getattr(sys, "frozen", False) else BASE
+INDEX_PATH = APP_DIR / "data" / "index.sqlite3"
 
 
 def index_connection():
@@ -71,8 +72,24 @@ def index_connection():
 
 
 def load_index():
+    legacy_rows = []
+    try:
+        legacy = Path(os.environ.get("LOCALAPPDATA", str(Path.home()))) / "FileModelLibrary" / "index.sqlite3"
+        if not INDEX_PATH.exists() and legacy.is_file():
+            with closing(sqlite3.connect(legacy.as_uri() + "?mode=ro", uri=True)) as old_connection:
+                legacy_rows = old_connection.execute(
+                    "SELECT category, root, data, scanned FROM snapshots"
+                ).fetchall()
+    except (OSError, sqlite3.Error):
+        legacy_rows = []
     try:
         with closing(index_connection()) as connection:
+            if legacy_rows:
+                with connection:
+                    connection.executemany(
+                        "INSERT OR IGNORE INTO snapshots (category, root, data, scanned) VALUES (?, ?, ?, ?)",
+                        legacy_rows,
+                    )
             rows = connection.execute("SELECT category, root, data, scanned FROM snapshots").fetchall()
         with INDEX_LOCK:
             for category, root, data, scanned in rows:
@@ -98,6 +115,17 @@ def save_index(category, records, scanned):
                                    (category, str(ROOTS[category]), json.dumps(records, ensure_ascii=False), scanned))
     except (OSError, sqlite3.Error):
         pass
+
+
+def valid_path(category, path):
+    try:
+        path = Path(path).absolute()
+        if category == "local":
+            return path.resolve(strict=True) == path and path.is_file()
+        root = ROOTS.get(category)
+        return bool(root and path.resolve().is_relative_to(root.resolve()))
+    except (OSError, ValueError):
+        return False
 
 
 def _model_conversion_worker(connection, path):
@@ -434,14 +462,14 @@ class Handler(BaseHTTPRequestHandler):
     def model(self, file_id, head=False, job=""):
         with INDEX_LOCK:
             item = FILES.get(file_id)
-        if not item or item[0] != "models":
+        if not item or item[0] not in {"models", "local"}:
             self.reply(404, head=head)
             return
         category, path = item
         try:
             if path.suffix.lower() not in {".3dm", ".stp", ".step"}:
                 raise ValueError("暂不支持此模型格式的三维预览")
-            if not path.resolve().is_relative_to(ROOTS[category].resolve()):
+            if not valid_path(category, path):
                 self.reply(403, head=head)
                 return
             stat = path.stat()
@@ -460,7 +488,7 @@ class Handler(BaseHTTPRequestHandler):
             return
         category, path = item
         try:
-            if not path.resolve().is_relative_to(ROOTS[category].resolve()) or not path.is_file():
+            if not valid_path(category, path) or not path.is_file():
                 self.reply(404, head=head)
                 return
             stat = path.stat()
@@ -485,7 +513,7 @@ class Handler(BaseHTTPRequestHandler):
             self.reply(403)
             return
         try:
-            if not path.resolve().is_relative_to(ROOTS[category].resolve()):
+            if not valid_path(category, path):
                 self.reply(403)
                 return
             stream = path.open("rb")

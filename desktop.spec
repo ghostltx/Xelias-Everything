@@ -1,8 +1,9 @@
 # -*- mode: python ; coding: utf-8 -*-
+import os
 from pathlib import Path
 
 root = Path(SPECPATH)
-deps = root.parent / "model-deps"
+deps = Path(os.environ.get("FILE_MODEL_DEPENDENCIES", root.parent / "model-deps"))
 assets = ["index.html", "app.js", "style.css", "viewer.html", "viewer.js",
           "lucide.min.js", "pdf.mjs", "pdf.worker.mjs", "model_viewer.js",
           "three.module.js", "three.core.js", "OrbitControls.js", "RoomEnvironment.js",

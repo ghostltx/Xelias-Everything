@@ -2,14 +2,66 @@ import os
 import ctypes
 from pathlib import Path
 import shutil
+import sys
 import threading
 
 import webview
+from folder_search import scan_folder
 import server
 import updater
+from window_chrome import create_captionless_window
 
 
 class Api:
+    def __init__(self):
+        self._root = None
+        self._job = threading.Event()
+        self._lock = threading.Lock()
+        self._scan_lock = threading.Lock()
+
+    def choose_search_folder(self):
+        try:
+            target = webview.windows[0].create_file_dialog(webview.FileDialog.FOLDER)
+            if not target:
+                return {"cancelled": True}
+            root = Path(target[0] if isinstance(target, (list, tuple)) else target).resolve(strict=True)
+            with self._lock:
+                self._job.set()
+                self._root = root
+            return {"ok": True, "folder": str(root)}
+        except (OSError, ValueError) as error:
+            return {"ok": False, "error": str(error)}
+
+    def cancel_folder_search(self):
+        with self._lock:
+            self._job.set()
+
+    def search_folder(self, query):
+        with self._lock:
+            root = self._root
+            self._job.set()
+            job = self._job = threading.Event()
+        if root is None:
+            return {"ok": False, "error": "请先选择文件夹。"}
+        try:
+            with self._scan_lock:
+                files, truncated, skipped = scan_folder(root, query[:256], job)
+        except (OSError, ValueError) as error:
+            return {"ok": False, "error": str(error)}
+        with self._lock:
+            if job.is_set():
+                return {"cancelled": True}
+            with server.INDEX_LOCK:
+                for key in [key for key, item in server.FILES.items() if item[0] == "local"]:
+                    del server.FILES[key]
+                for item in files:
+                    server.FILES[item["id"]] = ("local", Path(item["folder"]) / item["name"])
+        return dict(ok=True, files=files, truncated=truncated, skipped=skipped)
+
+    def close_warning(self):
+        webview.windows[0].destroy()
+        return {"ok": True}
+
     def update_status(self):
         return updater.get_status()
 
@@ -30,7 +82,7 @@ class Api:
             return {"ok": False, "error": "文件已不存在，请刷新列表。"}
         category, source = item
         try:
-            if not source.resolve().is_relative_to(server.ROOTS[category].resolve()):
+            if not server.valid_path(category, source):
                 return {"ok": False, "error": "无法访问该文件。"}
             target = webview.windows[0].create_file_dialog(
                 webview.FileDialog.SAVE, save_filename=source.name)
@@ -51,7 +103,7 @@ class Api:
             return {"ok": False, "error": "文件已不存在，请刷新列表。"}
         category, path = item
         try:
-            if not path.resolve().is_relative_to(server.ROOTS[category].resolve()):
+            if not server.valid_path(category, path):
                 return {"ok": False, "error": "无法访问该文件。"}
             os.startfile(path.parent)
             return {"ok": True}
@@ -60,6 +112,7 @@ class Api:
 
 
 def main():
+    renamed = getattr(sys, "frozen", False) and Path(sys.executable).name != updater.EXECUTABLE
     kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
     kernel32.CreateMutexW.argtypes = (ctypes.c_void_p, ctypes.c_bool, ctypes.c_wchar_p)
     kernel32.CreateMutexW.restype = ctypes.c_void_p
@@ -73,8 +126,9 @@ def main():
         kernel32.CloseHandle(mutex)
         return
 
-    test_build = (server.BASE / ".local-test-build").exists()
-    if not test_build:
+    test_build = ((server.APP_DIR / ".local-test-build").exists() or
+                  (server.BASE / ".local-test-build").exists())
+    if not test_build and not renamed:
         if updater.pending_update():
             result = updater.apply_pending()
             if result["ok"]:
@@ -84,19 +138,23 @@ def main():
         else:
             updater.start_check()
 
-    server.load_index()
+    if not renamed:
+        server.load_index()
 
     def scan_directories():
+        if renamed:
+            return
         for category in server.ROOTS:
             server.scan(category)
     threading.Thread(target=scan_directories, daemon=True).start()
-    threading.Thread(target=server.monitor_nas, daemon=True).start()
+    if not renamed:
+        threading.Thread(target=server.monitor_nas, daemon=True).start()
     http = server.LocalServer(("127.0.0.1", 0), server.Handler)
     threading.Thread(target=http.serve_forever, daemon=True).start()
-    window = webview.create_window(
-        "文件与模型", f"http://127.0.0.1:{http.server_port}/",
+    create_captionless_window(
+        "文件与模型", f"http://127.0.0.1:{http.server_port}/" + ("?rename-warning=1" if renamed else ""),
         js_api=Api(), width=1440, height=900, min_size=(800, 600),
-        background_color="#191a1e")
+        background_color="#111213")
     try:
         webview.start(gui="edgechromium", private_mode=False,
                       icon=str(server.BASE / "app-icon.ico"))

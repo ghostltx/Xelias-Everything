@@ -14,7 +14,7 @@ import urllib.request
 import zipfile
 
 
-VERSION = "0.2.2"
+VERSION = "0.3.0"
 RELEASE_URL = "https://api.github.com/repos/ghostltx/file-model-library/releases/latest"
 EXECUTABLE = "文件与模型.exe"
 INSTALL_DIR = Path(sys.executable).resolve().parent if getattr(sys, "frozen", False) else None

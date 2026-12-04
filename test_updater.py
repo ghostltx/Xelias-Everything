@@ -29,7 +29,8 @@ class UpdaterTests(unittest.TestCase):
         self.state = self.root / "state"
         self.patches = [patch.object(updater, "INSTALL_DIR", self.install),
                         patch.object(updater, "STATE_DIR", self.state),
-                        patch.object(updater, "PENDING", self.state / "pending.json")]
+                        patch.object(updater, "PENDING", self.state / "pending.json"),
+                        patch.object(updater, "VERSION", "0.2.2")]
         for item in self.patches:
             item.start()
 

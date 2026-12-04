@@ -11,6 +11,11 @@ try {
         Move-Item -LiteralPath $backup -Destination $InstallDir
         throw
     }
+    $oldData = Join-Path $backup 'data'
+    $newData = Join-Path $InstallDir 'data'
+    if (Test-Path -LiteralPath $oldData -PathType Container) {
+        Copy-Item -LiteralPath $oldData -Destination $newData -Recurse -Force
+    }
     Remove-Item -LiteralPath $PendingFile -ErrorAction SilentlyContinue
     Start-Process -FilePath (Join-Path $InstallDir $Executable) -WorkingDirectory $InstallDir
 } catch {

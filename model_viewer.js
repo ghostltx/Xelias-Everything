@@ -4,7 +4,7 @@ import { RoomEnvironment } from "/RoomEnvironment.js";
 
 export function createModelViewer(container, data) {
   const scene = new THREE.Scene();
-  scene.background = new THREE.Color(0x1c1e22);
+  scene.background = new THREE.Color(0x181a22);
   const camera = new THREE.PerspectiveCamera(38, 1, 0.01, 10000);
   camera.up.set(0, 0, 1);
   const renderer = new THREE.WebGLRenderer({ antialias: true });
