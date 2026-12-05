@@ -22,6 +22,11 @@ import uuid
 import webbrowser
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
+from file_thumbnail import FILE_EXTENSIONS, extract_thumbnail
+
+
+mimetypes.add_type("image/webp", ".webp")
+
 
 _DLL_SEARCH_HANDLES = []
 if not getattr(sys, "frozen", False):
@@ -50,10 +55,20 @@ SCAN_INFO = {category: dict(root=str(root), available=True, loading=True,
                             syncing=True, errors=[], scanned=None, total=0, bytes=0)
              for category, root in ROOTS.items()}
 NAS_STATUS = {"connected": False, "checked": None}
+NAS_STATUS_LOCK = threading.Lock()
+NAS_SESSION = None
 MODEL_EXTENSIONS = {".3dm", ".stp", ".step", ".fbx", ".obj", ".dwg", ".dxf",
                     ".blend", ".gltf", ".glb", ".stl", ".3ds", ".dae", ".skp",
                     ".max", ".ma", ".mb", ".iges", ".igs", ".3mf", ".ply", ".usd",
                     ".usda", ".usdc", ".usdz", ".abc", ".bip", ".ksp"}
+THUMBNAIL_EXTENSIONS = FILE_EXTENSIONS | MODEL_EXTENSIONS
+VIDEO_TYPES = {
+    ".mp4": "video/mp4", ".m4v": "video/mp4", ".mov": "video/quicktime",
+    ".webm": "video/webm", ".mkv": "video/x-matroska", ".avi": "video/x-msvideo",
+    ".wmv": "video/x-ms-wmv", ".mpeg": "video/mpeg", ".mpg": "video/mpeg",
+    ".mts": "video/mp2t", ".m2ts": "video/mp2t",
+}
+PREVIEW_EXTENSIONS = {".pdf", ".jpg", ".jpeg", ".png", ".gif", ".webp", ".bmp"} | VIDEO_TYPES.keys()
 THUMBNAIL_LOCK = threading.Semaphore(3)
 MODEL_LOCK = threading.Lock()
 MODEL_CACHE = OrderedDict()
@@ -69,6 +84,12 @@ def index_connection():
     connection = sqlite3.connect(INDEX_PATH, timeout=10)
     connection.execute("CREATE TABLE IF NOT EXISTS snapshots (category TEXT PRIMARY KEY, root TEXT NOT NULL, data TEXT NOT NULL, scanned REAL NOT NULL)")
     return connection
+
+
+def add_preview_fields(record):
+    extension = record["extension"]
+    record["thumbnail"] = extension in THUMBNAIL_EXTENSIONS
+    record["video"] = extension in VIDEO_TYPES
 
 
 def load_index():
@@ -96,6 +117,9 @@ def load_index():
                 if category not in ROOTS or root != str(ROOTS[category]):
                     continue
                 records = json.loads(data)
+                for record in records:
+                    record["extension"] = Path(record["name"]).suffix.lower()
+                    add_preview_fields(record)
                 paths = {record["id"]: (category, ROOTS[category] / record["folder"] / record["name"])
                          for record in records}
                 FILES.update(paths)
@@ -123,7 +147,7 @@ def valid_path(category, path):
         if category == "local":
             return path.resolve(strict=True) == path and path.is_file()
         root = ROOTS.get(category)
-        return bool(root and path.resolve().is_relative_to(root.resolve()))
+        return bool(root and nas_session() is not None and path.resolve().is_relative_to(root.resolve()))
     except (OSError, ValueError):
         return False
 
@@ -215,8 +239,19 @@ def model_data(path, modified_ns, size, job):
             MODEL_CANCELLED.discard(job)
 
 
-@functools.lru_cache(maxsize=512)
-def shell_thumbnail(path, modified_ns=None, size=None):
+@functools.lru_cache(maxsize=128)
+def file_thumbnail(path, modified_ns, size):
+    extension = path.suffix.lower()
+    if extension == ".svg" and size <= 2 * 1024 * 1024:
+        with path.open("rb") as file:
+            return file.read(2 * 1024 * 1024), "image/svg+xml"
+    image = extract_thumbnail(path)
+    if image is None and extension != ".blend":
+        image = shell_thumbnail(path)
+    return image, "image/png"
+
+
+def shell_thumbnail(path):
     """Ask Windows for a real thumbnail, without substituting a file-type icon."""
     if os.name != "nt":
         return None
@@ -294,24 +329,35 @@ class LocalServer(ThreadingHTTPServer):
         super().server_bind()
 
 
-def scan(category):
+def scan(category, cancelled):
     if category not in ROOTS:
         raise ValueError("Unknown category")
     root = ROOTS[category]
     with SCAN_LOCK:
+        if cancelled.is_set():
+            return
         records, files, errors = [], {}, []
-        available = root.is_dir()
+        try:
+            available = root.is_dir()
+        except OSError as error:
+            available = False
+            errors.append(str(error))
         if available:
+            supported = MODEL_EXTENSIONS if category == "models" else THUMBNAIL_EXTENSIONS
+
             def onerror(error):
                 errors.append(str(error))
 
             for folder, dirs, names in os.walk(root, onerror=onerror, followlinks=False):
+                if cancelled.is_set():
+                    return
                 dirs[:] = [name for name in dirs if not os.path.isjunction(os.path.join(folder, name))]
                 for name in names:
+                    if cancelled.is_set():
+                        return
                     path = Path(folder) / name
-                    if category == "files" and path.suffix.lower() != ".pdf":
-                        continue
-                    if category == "models" and path.suffix.lower() not in MODEL_EXTENSIONS:
+                    extension = path.suffix.lower()
+                    if extension not in supported:
                         continue
                     try:
                         if path.is_symlink():
@@ -320,45 +366,67 @@ def scan(category):
                         relative = str(path.relative_to(root))
                         file_id = hashlib.sha256((category + "\0" + relative).encode()).hexdigest()[:32]
                         files[file_id] = (category, path)
-                        records.append(dict(id=file_id, name=name,
-                                            folder=str(path.parent.relative_to(root)),
-                                            extension=path.suffix.lower(),
-                                            size=stat.st_size, modified=stat.st_mtime))
+                        record = dict(id=file_id, name=name, folder=str(path.parent.relative_to(root)),
+                                      extension=extension, size=stat.st_size, modified=stat.st_mtime)
+                        add_preview_fields(record)
+                        records.append(record)
                     except OSError as error:
                         errors.append(str(error))
         records.sort(key=lambda item: (item["name"].casefold(), item["folder"].casefold()))
         info = dict(root=str(root), available=available, loading=False, syncing=False, errors=errors,
                     scanned=time.time(), total=len(records),
                     bytes=sum(item["size"] for item in records))
-        if not available or errors:
-            with INDEX_LOCK:
-                if SCAN_INFO[category].get("scanned") is not None:
-                    SCAN_INFO[category].update(available=available, loading=False, syncing=False, errors=errors)
-                    return
-        if available and not errors:
-            save_index(category, records, info["scanned"])
         with INDEX_LOCK:
+            if cancelled.is_set():
+                return
+            if (not available or errors) and SCAN_INFO[category]["scanned"] is not None:
+                SCAN_INFO[category].update(available=available, loading=False, syncing=False, errors=errors)
+                return
             for key in [key for key, value in FILES.items() if value[0] == category]:
                 del FILES[key]
             FILES.update(files)
             RECORDS[category] = records
             SCAN_INFO[category] = info
+        if available and not errors and not cancelled.is_set():
+            save_index(category, records, info["scanned"])
 
 
-def check_nas():
-    try:
-        with socket.create_connection((NAS_HOST, 445), timeout=2):
-            connected = True
-    except OSError:
-        connected = False
+def nas_session():
     with INDEX_LOCK:
-        NAS_STATUS.update(connected=connected, checked=time.time())
+        return NAS_SESSION
 
 
-def monitor_nas():
-    while True:
-        check_nas()
-        time.sleep(10)
+def set_nas_enabled(enabled):
+    global NAS_SESSION
+    with INDEX_LOCK:
+        if enabled == (NAS_SESSION is not None):
+            return
+        if not enabled:
+            NAS_SESSION.set()
+            NAS_SESSION = None
+            return
+        session = NAS_SESSION = threading.Event()
+        for info in SCAN_INFO.values():
+            info.update(syncing=True, loading=info["scanned"] is None)
+    threading.Thread(target=scan_nas, args=(session,), daemon=True).start()
+
+
+def scan_nas(cancelled):
+    for category in ROOTS:
+        scan(category, cancelled)
+
+
+def nas_status():
+    with NAS_STATUS_LOCK:
+        checked = NAS_STATUS["checked"]
+        if checked is None or time.time() - checked >= 10:
+            try:
+                with socket.create_connection((NAS_HOST, 445), timeout=2):
+                    connected = True
+            except OSError:
+                connected = False
+            NAS_STATUS.update(connected=connected, checked=time.time())
+        return dict(NAS_STATUS, host=NAS_HOST)
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -407,15 +475,16 @@ class Handler(BaseHTTPRequestHandler):
         elif route == "/api/files":
             category = urllib.parse.parse_qs(urllib.parse.urlsplit(self.path).query).get("category", ["files"])[0]
             with INDEX_LOCK:
+                if NAS_SESSION is None:
+                    self.json_reply(409, {"error": "请先开启 NAS。"})
+                    return
                 if category not in SCAN_INFO:
                     self.json_reply(404, {"error": "目录不存在"})
                     return
                 data = dict(files=RECORDS[category], **SCAN_INFO[category])
             self.json_reply(200, data)
         elif route == "/api/nas":
-            with INDEX_LOCK:
-                data = dict(NAS_STATUS, host=NAS_HOST)
-            self.json_reply(200, data)
+            self.json_reply(200, nas_status())
         elif route.startswith("/api/thumbnail/"):
             self.thumbnail(route.split("/")[3], head)
         elif route.startswith("/api/model/"):
@@ -444,6 +513,15 @@ class Handler(BaseHTTPRequestHandler):
         if not self.allowed():
             return
         parsed = urllib.parse.urlsplit(self.path)
+        parameters = urllib.parse.parse_qs(parsed.query)
+        if parsed.path == "/api/nas":
+            enabled = parameters.get("enabled", [""])[0]
+            if enabled not in {"0", "1"}:
+                self.json_reply(400, {"error": "无效的 NAS 开关状态。"})
+                return
+            set_nas_enabled(enabled == "1")
+            self.json_reply(200, dict(ok=True))
+            return
         if parsed.path != "/api/refresh":
             if parsed.path == "/api/model/cancel":
                 job = urllib.parse.parse_qs(parsed.query).get("job", [""])[0]
@@ -452,11 +530,15 @@ class Handler(BaseHTTPRequestHandler):
                 return
             self.reply(404)
             return
-        category = urllib.parse.parse_qs(parsed.query).get("category", ["files"])[0]
+        category = parameters.get("category", ["files"])[0]
+        session = nas_session()
+        if session is None:
+            self.json_reply(409, {"error": "请先开启 NAS。"})
+            return
         if category not in ROOTS:
             self.json_reply(404, {"error": "目录不存在"})
             return
-        scan(category)
+        scan(category, session)
         self.json_reply(200, dict(ok=True))
 
     def model(self, file_id, head=False, job=""):
@@ -483,19 +565,25 @@ class Handler(BaseHTTPRequestHandler):
     def thumbnail(self, file_id, head=False):
         with INDEX_LOCK:
             item = FILES.get(file_id)
-        if not item or item[0] != "models":
+        if not item:
             self.reply(404, head=head)
             return
         category, path = item
+        if path.suffix.lower() not in THUMBNAIL_EXTENSIONS:
+            self.reply(404, head=head)
+            return
         try:
             if not valid_path(category, path) or not path.is_file():
                 self.reply(404, head=head)
                 return
             stat = path.stat()
             with THUMBNAIL_LOCK:
-                image = shell_thumbnail(path, stat.st_mtime_ns, stat.st_size)
+                image, content_type = file_thumbnail(path, stat.st_mtime_ns, stat.st_size)
             if image:
-                self.reply(200, image, "image/png", head=head)
+                headers = None
+                if content_type == "image/svg+xml":
+                    headers = {"Content-Security-Policy": "default-src 'none'; style-src 'unsafe-inline'; img-src data:; sandbox"}
+                self.reply(200, image, content_type, headers=headers, head=head)
             else:
                 self.reply(404, head=head)
         except (OSError, ValueError):
@@ -509,7 +597,7 @@ class Handler(BaseHTTPRequestHandler):
             return
         category, path = item
         extension = path.suffix.lower()
-        if preview and extension not in {".pdf", ".jpg", ".jpeg", ".png", ".gif", ".webp", ".bmp"}:
+        if preview and extension not in PREVIEW_EXTENSIONS:
             self.reply(403)
             return
         try:
@@ -541,8 +629,9 @@ class Handler(BaseHTTPRequestHandler):
                 status = 206
             self.send_response(status)
             # Internal data requests must not be claimed by PDF browser integrations.
-            content_type = ("application/octet-stream" if extension == ".pdf" else
-                            mimetypes.guess_type(path.name)[0] or "application/octet-stream")
+            content_type = "application/octet-stream"
+            if extension != ".pdf":
+                content_type = VIDEO_TYPES.get(extension) or mimetypes.guess_type(path.name)[0] or content_type
             self.send_header("Content-Type", content_type if preview else "application/octet-stream")
             self.send_header("X-Content-Type-Options", "nosniff")
             self.send_header("Content-Length", str(max(0, end - start + 1)))
@@ -609,8 +698,6 @@ def main():
         server = LocalServer(("127.0.0.1", 0), Handler)
     url = f"http://127.0.0.1:{server.server_port}/"
     load_index()
-    for category in ROOTS:
-        scan(category)
     thread = threading.Thread(target=server.serve_forever, daemon=True)
     thread.start()
     temporary = STATE.with_suffix(".tmp")
@@ -622,6 +709,7 @@ def main():
     try:
         thread.join()
     except KeyboardInterrupt:
+        set_nas_enabled(False)
         server.shutdown()
 
 

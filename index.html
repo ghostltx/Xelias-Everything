@@ -5,10 +5,10 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>文件与模型</title>
   <link rel="icon" href="data:,">
-  <link rel="stylesheet" href="/style.css?v=0.3.0">
+  <link rel="stylesheet" href="/style.css?v=0.4.0">
   <script type="importmap">{"imports":{"three":"/three.module.js"}}</script>
   <script src="/lucide.min.js" defer></script>
-  <script src="/app.js?v=0.3.0" defer></script>
+  <script src="/app.js?v=0.4.0" defer></script>
 </head>
 <body>
   <section id="rename-warning" class="rename-warning" role="alertdialog" aria-modal="true" aria-labelledby="rename-title" hidden>
@@ -38,48 +38,64 @@
     <button id="exit-renamed" class="rename-exit" type="button"><i data-lucide="x"></i><span>退出程序</span></button>
   </section>
   <div class="workspace">
-    <header class="topbar">
-      <div id="window-drag-region" class="app-title"><span class="app-icon"><i data-lucide="layers-3"></i></span><h1>文件与模型</h1></div>
-      <div class="header-actions">
-        <span id="nas" class="nas-status" role="status" title="正在检测 NAS"><span class="nas-dot"></span>NAS</span>
-        <button id="install-update" class="icon-button update-ready" type="button" title="更新已准备好，点击重启并安装" aria-label="更新已准备好，点击重启并安装" hidden><i data-lucide="arrow-up"></i></button>
-        <button id="refresh" class="icon-button" type="button" title="刷新列表" aria-label="刷新列表"><i data-lucide="refresh-cw"></i></button>
-        <div id="window-controls" class="window-controls" role="group" aria-label="窗口操作" hidden>
-          <button id="window-minimize" class="icon-button" type="button" title="最小化" aria-label="最小化"><i data-lucide="minus" aria-hidden="true"></i></button>
-          <button id="window-maximize" class="icon-button" type="button" title="最大化" aria-label="最大化"><span class="window-maximize-icon"><i data-lucide="square" aria-hidden="true"></i></span><span class="window-restore-icon"><i data-lucide="copy" aria-hidden="true"></i></span></button>
-          <button id="window-close" class="icon-button" type="button" title="关闭窗口" aria-label="关闭窗口"><i data-lucide="x" aria-hidden="true"></i></button>
-        </div>
-      </div>
-    </header>
-    <section class="search-band" aria-label="文件搜索">
-      <div class="search-box" role="search">
-        <i data-lucide="search" aria-hidden="true"></i>
-        <input id="query" aria-label="搜索文件名" placeholder="搜索文件名…" autocomplete="off" type="search" aria-keyshortcuts="Control+K" autofocus>
-        <button id="clear" class="icon-button" type="button" title="清空搜索" aria-label="清空搜索" hidden><i data-lucide="x"></i></button>
-        <kbd class="search-shortcut" aria-hidden="true">Ctrl K</kbd>
-      </div>
-      <div class="search-tools">
-        <nav class="categories" aria-label="文件分类">
-          <button id="tab-local" class="category active" type="button" aria-pressed="true"><i data-lucide="hard-drive"></i><span>本地</span></button>
-          <button id="tab-files" class="category" type="button" aria-pressed="false"><i data-lucide="files"></i><span>文件</span></button>
-          <button id="tab-models" class="category" type="button" aria-pressed="false"><i data-lucide="box"></i><span>模型</span></button>
+    <div class="command-header">
+      <header id="window-drag-region" class="topbar">
+        <div class="app-title"><span class="app-icon"><i data-lucide="box" aria-hidden="true"></i></span><div class="app-brand"><h1>文件与模型</h1><p>本地磁盘 &amp; NAS 极速检索</p></div></div>
+        <nav class="categories" aria-label="搜索范围" data-category="local">
+          <span class="segment-lens" aria-hidden="true"></span>
+          <button id="tab-local" class="category" type="button" aria-pressed="true"><i data-lucide="hard-drive" aria-hidden="true"></i><span>本地盘</span></button>
+          <button id="tab-files" class="category" type="button" aria-pressed="false"><i data-lucide="server" aria-hidden="true"></i><span>NAS 文件</span></button>
+          <button id="tab-models" class="category" type="button" aria-pressed="false"><i data-lucide="boxes" aria-hidden="true"></i><span>NAS 模型</span></button>
         </nav>
-        <div id="local-controls" class="local-controls">
-          <button id="local-folder" class="secondary" type="button" title="选择文件夹" aria-label="选择文件夹"><i data-lucide="folder-open"></i><span id="local-folder-name">选择文件夹</span></button>
-          <button id="local-search" class="search-action" type="button" aria-keyshortcuts="Enter"><span>搜索</span><i data-lucide="corner-down-left" aria-hidden="true"></i></button>
+        <div class="header-actions">
+          <span id="nas" class="nas-status" role="status"><span class="nas-dot" aria-hidden="true"></span><span id="nas-label">NAS 检测中</span></span>
+          <button id="install-update" class="icon-button update-ready" type="button" title="更新已准备好，点击重启并安装" aria-label="更新已准备好，点击重启并安装" hidden><i data-lucide="arrow-up"></i></button>
+          <button id="refresh" class="icon-button" type="button" title="刷新列表" aria-label="刷新列表"><i data-lucide="refresh-cw"></i></button>
+          <div id="window-controls" class="window-controls" role="group" aria-label="窗口操作" hidden>
+            <button id="window-minimize" class="icon-button" type="button" title="最小化" aria-label="最小化"><i data-lucide="minus" aria-hidden="true"></i></button>
+            <button id="window-maximize" class="icon-button" type="button" title="最大化" aria-label="最大化"><span class="window-maximize-icon"><i data-lucide="square" aria-hidden="true"></i></span><span class="window-restore-icon"><i data-lucide="copy" aria-hidden="true"></i></span></button>
+            <button id="window-close" class="icon-button" type="button" title="关闭窗口" aria-label="关闭窗口"><i data-lucide="x" aria-hidden="true"></i></button>
+          </div>
         </div>
-      </div>
-      <div id="load-status" class="load-status" role="status" hidden>
-        <span id="load-message">正在读取文件列表…</span>
-        <div class="progress-track" role="progressbar" aria-labelledby="load-message"></div>
-      </div>
-      <div id="notice" role="status" hidden></div>
-    </section>
+      </header>
+      <section class="search-band" aria-label="文件搜索">
+        <div class="search-box" role="search">
+          <i data-lucide="search" aria-hidden="true"></i>
+          <input id="query" aria-label="搜索文件名" placeholder="搜索文件名、3D 模型…" autocomplete="off" type="search" aria-keyshortcuts="Control+K" autofocus>
+          <button id="clear" class="icon-button" type="button" title="清空搜索" aria-label="清空搜索" hidden><i data-lucide="x"></i></button>
+          <kbd class="search-shortcut" aria-hidden="true">Ctrl K</kbd>
+          <div class="search-actions">
+            <button id="local-folder" class="secondary" type="button" title="选择文件夹" aria-label="选择文件夹"><i data-lucide="folder-open" aria-hidden="true"></i><span>选择文件夹</span></button>
+            <button id="local-search" class="search-action" type="button" aria-keyshortcuts="Enter"><span>搜索</span><i data-lucide="corner-down-left" aria-hidden="true"></i></button>
+          </div>
+        </div>
+        <div class="search-scope">
+          <div class="scope-label"><span>当前范围</span><span id="scope-path"></span></div>
+          <div class="scope-filters" role="group" aria-label="按文件类型筛选结果">
+            <button type="button" data-extensions=".glb" aria-pressed="false">.glb</button>
+            <button type="button" data-extensions=".fbx" aria-pressed="false">.fbx</button>
+            <button type="button" data-extensions=".blend" aria-pressed="false">.blend</button>
+            <button type="button" data-extensions="image" aria-pressed="false">图片资源</button>
+          </div>
+        </div>
+        <div id="load-status" class="load-status" role="status" hidden>
+          <span id="load-message">正在读取文件列表…</span>
+          <div class="progress-track" role="progressbar" aria-labelledby="load-message"></div>
+        </div>
+        <div id="notice" role="status" hidden></div>
+      </section>
+    </div>
     <main>
       <section class="library" aria-labelledby="results-title">
         <div class="pane-heading">
           <div class="pane-label"><h2 id="results-title">搜索结果</h2><span id="count" aria-live="polite"></span></div>
-          <label class="sort-label" title="排序"><i data-lucide="arrow-down-up" aria-hidden="true"></i><select id="sort" aria-label="排序"><option value="name">文件名</option><option value="modified">最近修改</option><option value="size">文件大小</option></select></label>
+          <div class="result-tools">
+            <div class="view-switch" role="group" aria-label="结果视图">
+              <button id="view-list" class="icon-button" type="button" aria-pressed="true" aria-label="列表视图" title="列表视图"><i data-lucide="list" aria-hidden="true"></i></button>
+              <button id="view-grid" class="icon-button" type="button" aria-pressed="false" aria-label="网格视图" title="网格视图"><i data-lucide="grid-2x2" aria-hidden="true"></i></button>
+            </div>
+            <label class="sort-label" title="排序"><i data-lucide="arrow-down-up" aria-hidden="true"></i><select id="sort" aria-label="排序"><option value="name">文件名</option><option value="modified">最近修改</option><option value="size">文件大小</option></select></label>
+          </div>
         </div>
         <div class="result-scroll">
           <div id="results"></div>
@@ -90,34 +106,61 @@
         </div>
       </section>
       <section class="reader" aria-labelledby="preview-title">
-        <div class="pane-heading"><h2 id="preview-title">预览</h2></div>
+        <div class="pane-heading">
+          <div class="pane-label"><i data-lucide="scan-line" aria-hidden="true"></i><h2 id="preview-title">实时预览</h2></div>
+          <div id="preview-actions" class="preview-actions" hidden>
+            <button id="open-folder" class="secondary" type="button" title="打开所在目录" aria-label="打开所在目录"><i data-lucide="folder-open" aria-hidden="true"></i><span>打开所在目录</span></button>
+            <button id="close-pdf" class="icon-button" type="button" title="关闭预览" aria-label="关闭预览"><i data-lucide="x" aria-hidden="true"></i></button>
+          </div>
+        </div>
         <div id="reader-empty" class="empty-state">
-          <div class="empty-icon"><i data-lucide="scan-eye" aria-hidden="true"></i></div><h3>选择一个文件</h3>
+          <svg class="preview-placeholder" viewBox="0 0 180 180" fill="none" aria-hidden="true">
+            <path d="M90 18 152 54V126L90 162 28 126V54Z" fill="#0066cc0b" stroke="currentColor"/>
+            <path d="M90 38 134 64V116L90 142 46 116V64Z" fill="#3b82f617" stroke="#3b82f6"/>
+            <path d="M90 18V162M28 54 152 126M152 54 28 126" stroke="#0f172a26" stroke-dasharray="4 3"/>
+            <circle cx="90" cy="90" r="14" fill="#0066cc29" stroke="currentColor"/>
+          </svg>
+          <h3>选择一个文件</h3>
         </div>
         <div id="reader-content" hidden>
-          <div class="reader-toolbar">
-            <div class="reader-title"><strong id="selected-name"></strong><span id="selected-folder"></span><span id="selected-meta"></span></div>
-            <button id="open-folder" class="icon-button" type="button" title="打开所在文件夹" aria-label="打开所在文件夹"><i data-lucide="folder-open"></i></button>
-            <button id="close-pdf" class="icon-button" type="button" title="关闭预览" aria-label="关闭预览"><i data-lucide="x"></i></button>
-          </div>
           <div id="pdf-error" role="alert" hidden></div>
-          <div id="file-details" class="file-details" hidden><i data-lucide="file"></i><strong id="detail-type"></strong><span id="detail-size"></span></div>
-          <div id="model-preview" class="model-preview" hidden>
-            <div id="model-loading" class="model-loading" role="status">
-              <span id="model-message">正在读取模型…</span>
-              <div class="model-progress" role="progressbar" aria-label="正在读取模型" aria-valuetext="转换处理中"><span></span></div>
+          <div class="preview-stage">
+            <span id="preview-format" class="preview-format"></span>
+            <div id="file-details" class="file-details" hidden><i data-lucide="file" aria-hidden="true"></i><span>此格式可查看文件信息</span></div>
+            <div id="model-preview" class="model-preview" hidden>
+              <div id="model-loading" class="model-loading" role="status">
+                <span id="model-message">正在读取模型…</span>
+                <div class="model-progress" role="progressbar" aria-label="正在读取模型" aria-valuetext="转换处理中"><span></span></div>
+              </div>
+              <div id="model-error" class="model-error" role="alert" hidden></div>
+              <div class="model-tools" role="group" aria-label="模型视图">
+                <button id="model-rotate" class="icon-button" type="button" title="自动旋转" aria-label="自动旋转" aria-pressed="false"><i data-lucide="rotate-3d" aria-hidden="true"></i></button>
+                <button id="model-fit" class="icon-button" type="button" title="适合窗口" aria-label="适合窗口"><i data-lucide="maximize"></i></button>
+                <button id="model-sun" class="icon-button" type="button" title="阳光" aria-label="阳光" aria-pressed="true"><i data-lucide="sun"></i></button>
+                <input id="sun-strength" type="range" min="0" max="3" step="0.1" value="1.7" title="阳光强度" aria-label="阳光强度">
+              </div>
+              <div class="model-controls" role="group" aria-label="预览材质">
+                <label for="model-material">材质</label>
+                <select id="model-material" title="预览材质" aria-label="预览材质"><option value="matte">哑光</option><option value="metal">金属</option><option value="plastic">塑料</option><option value="ceramic">陶瓷</option></select>
+                <input id="model-color" type="color" value="#c5cdc9" title="材质颜色" aria-label="材质颜色">
+                <div class="model-swatches" aria-label="常用颜色" role="group">
+                  <button type="button" class="model-swatch" data-color="#85614e" style="--swatch:#85614e" title="胡桃木色" aria-label="胡桃木色" aria-pressed="false"></button>
+                  <button type="button" class="model-swatch" data-color="#e5d4bb" style="--swatch:#e5d4bb" title="浅米色" aria-label="浅米色" aria-pressed="false"></button>
+                  <button type="button" class="model-swatch" data-color="#7597c7" style="--swatch:#7597c7" title="蓝灰色" aria-label="蓝灰色" aria-pressed="false"></button>
+                </div>
+              </div>
             </div>
-            <div id="model-error" class="model-error" role="alert" hidden></div>
-            <div class="model-controls" aria-label="模型外观">
-              <button id="model-sun" class="icon-button" type="button" title="阳光" aria-label="阳光" aria-pressed="true"><i data-lucide="sun"></i></button>
-              <input id="sun-strength" type="range" min="0" max="3" step="0.1" value="1.7" title="阳光强度" aria-label="阳光强度">
-              <select id="model-material" title="预览材质" aria-label="预览材质"><option value="matte">哑光</option><option value="metal">金属</option><option value="plastic">塑料</option><option value="ceramic">陶瓷</option></select>
-              <input id="model-color" type="color" value="#c5cdc9" title="材质颜色" aria-label="材质颜色">
-              <button id="model-fit" class="icon-button" title="适合窗口" aria-label="适合窗口"><i data-lucide="maximize"></i></button>
-            </div>
+            <div id="image-preview" class="image-preview" hidden><img id="preview-image" alt=""></div>
+            <video id="video-preview" controls playsinline preload="metadata" hidden></video>
+            <iframe id="pdf-frame" hidden title="PDF 文档阅读器"></iframe>
           </div>
-          <div id="image-preview" class="image-preview" hidden><img id="preview-image" alt=""></div>
-          <iframe id="pdf-frame" hidden title="PDF 文档阅读器"></iframe>
+          <div class="reader-title"><strong id="selected-name"></strong><span id="selected-folder"></span></div>
+          <dl class="preview-metadata">
+            <div><dt>文件大小</dt><dd id="meta-size"></dd></div>
+            <div><dt>存储位置</dt><dd id="meta-source"></dd></div>
+            <div><dt id="meta-format-label">文件类型</dt><dd id="meta-format"></dd></div>
+            <div><dt>修改时间</dt><dd id="meta-date"></dd></div>
+          </dl>
         </div>
       </section>
     </main>

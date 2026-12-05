@@ -2,14 +2,20 @@ const $ = (id) => document.getElementById(id);
 const workspace = document.querySelector(".workspace");
 const imageTypes = new Set([".jpg", ".jpeg", ".png", ".gif", ".webp", ".bmp"]);
 const modelTypes = new Set([".3dm", ".stp", ".step"]);
+const filters = document.querySelectorAll(".scope-filters button");
+const activeFilters = new Set();
 const resultRows = new Map();
+const materialSwatches = document.querySelectorAll(".model-swatch");
 let files = [], selected = null, selectionVersion = 0, category = "local", loadVersion = 0;
 let modelViewer = null, modelAbort = null, modelJob = null;
 let localFolder = "", localQuery = "", localResultsTruncated = false, localSkipped = 0;
+let nasEnabled = false, nasModeVersion = 0;
+let nasRequest = Promise.resolve();
 function updateModelAppearance() {
   if (!modelViewer) return;
   modelViewer.setSun($("model-sun").getAttribute("aria-pressed") === "true", Number($("sun-strength").value));
   modelViewer.setMaterial($("model-material").value, $("model-color").value);
+  modelViewer.setRotation($("model-rotate").getAttribute("aria-pressed") === "true");
 }
 function clearModel() {
   if (modelJob) {
@@ -27,6 +33,12 @@ const tokens = (query) => query.trim().toLocaleLowerCase().split(/\s+/u).filter(
 const matches = (name, query) => tokens(query).every((part) => name.toLocaleLowerCase().includes(part));
 const sizeText = (size) => !Number.isFinite(size) ? "大小未知" : size >= 1073741824 ? `${(size / 1073741824).toFixed(2)} GB` : size >= 1048576 ? `${(size / 1048576).toFixed(1)} MB` : `${Math.ceil(size / 1024)} KB`;
 const dateText = (time) => new Date(time * 1000).toLocaleDateString("zh-CN");
+function filePath(file) {
+  const root = category === "local" ? localFolder : $("source").textContent;
+  const folder = file.folder === "." ? "" : file.folder;
+  if (folder.startsWith("\\") || /^[a-z]:[\\/]/i.test(folder)) return `${folder}\\${file.name}`;
+  return [root.replace(/[\\/]+$/, ""), folder, file.name].filter(Boolean).join("\\");
+}
 function text(tag, content, className) {
   const element = document.createElement(tag);
   element.textContent = content;
@@ -56,16 +68,20 @@ function highlighted(name, query) {
 }
 function render() {
   const query = category === "local" ? localQuery : $("query").value;
-  const filtered = category === "local" ? [...files] : files.filter((file) => matches(file.name, query));
+  const matched = category === "local" ? files : files.filter((file) => matches(file.name, query));
+  const filtered = activeFilters.size ? matched.filter((file) =>
+    activeFilters.has(file.extension) || (activeFilters.has("image") && imageTypes.has(file.extension))
+  ) : [...matched];
   const sort = $("sort").value;
   filtered.sort((a, b) => sort === "modified" ? b.modified - a.modified : sort === "size" ? (b.size || 0) - (a.size || 0) : a.name.localeCompare(b.name, "zh-CN", {numeric: true}) || a.folder.localeCompare(b.folder, "zh-CN"));
   $("count").textContent = category === "local" && query.trim()
-    ? `本地匹配 ${filtered.length} 条${localResultsTruncated ? "（最多显示 200 条，请缩小范围）" : ""}${localSkipped ? ` · 跳过 ${localSkipped} 项` : ""}`
-    : query.trim() ? `找到 ${filtered.length} 个文件 · 共 ${files.length} 个` : category === "local" ? (localFolder ? "输入关键词后搜索" : "请选择要搜索的文件夹") : `全部 ${files.length} 个文件`;
+    ? `${filtered.length} 项${localResultsTruncated ? " · 仅筛选前 200 个匹配项" : ""}${localSkipped ? ` · 跳过 ${localSkipped} 项` : ""}`
+    : `${filtered.length} 项`;
   $("count").title = $("count").textContent;
   $("clear").hidden = !$("query").value;
   updateSource();
-  updateEmptyState(filtered.length, query);
+  if (selected && !filtered.some((file) => file.id === selected.id)) closePreview();
+  updateEmptyState(filtered.length, query, matched.length);
   const fragment = document.createDocumentFragment();
   resultRows.clear();
   for (const file of filtered) {
@@ -77,11 +93,16 @@ function render() {
     preview.className = "file-select";
     preview.setAttribute("aria-pressed", String(selected?.id === file.id));
     const extension = file.extension || "";
-    const badge = text("span", (extension.replace(/^\./, "") || "文件").slice(0, 5).toUpperCase(), "file-badge");
+    const badge = text("span", "", "file-badge");
     if (extension === ".pdf") badge.dataset.kind = "pdf";
     if (imageTypes.has(extension)) badge.dataset.kind = "image";
-    if (category === "models" || modelTypes.has(extension)) badge.dataset.kind = "model";
-    if (category === "models") {
+    if (category === "models" || modelTypes.has(extension) || extension === ".blend") badge.dataset.kind = "model";
+    if (file.video) badge.dataset.kind = "video";
+    const fileIcon = text("i", "");
+    fileIcon.setAttribute("data-lucide", { pdf: "file-text", image: "image", model: "box", video: "film" }[badge.dataset.kind] || "file");
+    fileIcon.setAttribute("aria-hidden", "true");
+    badge.append(fileIcon);
+    if (file.thumbnail) {
       const thumbnail = document.createElement("img");
       thumbnail.loading = "lazy";
       thumbnail.alt = "";
@@ -93,9 +114,12 @@ function render() {
     const name = text("strong", "", "file-name");
     name.append(highlighted(file.name, query));
     const meta = `${sizeText(file.size)}   ·   ${dateText(file.modified)}`;
-    body.append(name, text("span", file.folder === "." ? "根目录" : file.folder, "file-folder"));
-    preview.title = [file.name, file.folder, meta].join("\n");
-    preview.append(badge, body, text("span", sizeText(file.size), "file-meta"));
+    const path = filePath(file);
+    const origin = text("span", category === "local" ? "本地" : "NAS", "file-origin");
+    origin.dataset.origin = category === "local" ? "local" : "nas";
+    body.append(name, text("span", path, "file-folder"));
+    preview.title = [file.name, path, meta].join("\n");
+    preview.append(badge, body, origin);
     preview.addEventListener("click", () => selectFile(file));
     resultRows.set(file.id, preview);
     const download = document.createElement("a");
@@ -135,10 +159,13 @@ function updateSource() {
     $("source").textContent = localFolder || "本地 · 未选择文件夹";
   }
   const total = $("total");
+  const scope = $("scope-path");
+  scope.textContent = category === "local" ? localFolder || "未选择文件夹" : $("source").textContent || "NAS";
+  scope.title = scope.textContent;
   total.hidden = category === "local" || !total.textContent;
   $("source-summary").title = [$("source").textContent, total.hidden ? "" : total.textContent].filter(Boolean).join(" · ");
 }
-function updateEmptyState(resultCount, query) {
+function updateEmptyState(resultCount, query, matchedCount) {
   const empty = $("empty");
   empty.hidden = resultCount > 0;
   if (empty.hidden) return;
@@ -152,6 +179,9 @@ function updateEmptyState(resultCount, query) {
   } else if (needsQuery) {
     title = "搜索此文件夹";
     description = "输入文件名关键词，按 Enter 搜索。";
+  } else if (matchedCount && activeFilters.size) {
+    title = "没有符合筛选条件的文件";
+    description = "取消文件类型筛选可查看其他结果。";
   } else if (!query.trim() && category !== "local") {
     title = "暂无文件";
     description = "";
@@ -168,14 +198,26 @@ function setRowSelected(file, active) {
   button.setAttribute("aria-pressed", String(active));
   button.closest(".file-row").classList.toggle("selected", active);
 }
+function clearVideo() {
+  const video = $("video-preview");
+  if (!video.hasAttribute("src")) return;
+  video.pause();
+  video.removeAttribute("src");
+  video.removeAttribute("poster");
+  video.hidden = true;
+  video.load();
+}
 function closePreview() {
   selectionVersion++;
   clearModel();
+  clearVideo();
   setRowSelected(selected, false);
   selected = null;
   workspace.classList.remove("show-preview");
   $("reader-empty").hidden = false;
   $("reader-content").hidden = true;
+  $("preview-actions").hidden = true;
+  $("preview-title").textContent = "实时预览";
   $("pdf-frame").src = "about:blank";
   $("preview-image").removeAttribute("src");
 }
@@ -187,17 +229,21 @@ function dismissPreview() {
 async function selectFile(file) {
   const version = ++selectionVersion;
   clearModel();
+  clearVideo();
   setRowSelected(selected, false);
   selected = file;
   setRowSelected(file, true);
   workspace.classList.add("show-preview");
   $("reader-empty").hidden = true;
   $("reader-content").hidden = false;
+  $("preview-actions").hidden = false;
   $("selected-name").textContent = file.name;
   $("selected-name").title = file.name;
-  $("selected-folder").textContent = file.folder === "." ? "根目录" : file.folder;
+  $("selected-folder").textContent = filePath(file);
   $("selected-folder").title = $("selected-folder").textContent;
-  $("selected-meta").textContent = [sizeText(file.size), dateText(file.modified)].join(" · ");
+  $("meta-size").textContent = sizeText(file.size);
+  $("meta-source").textContent = category === "local" ? "本地磁盘" : "NAS";
+  $("meta-date").textContent = Number.isFinite(file.modified) ? dateText(file.modified) : "未知";
   if (!$("results").getClientRects().length) $("close-pdf").focus({ preventScroll: true });
   $("pdf-error").hidden = true;
   $("model-error").hidden = true;
@@ -207,7 +253,22 @@ async function selectFile(file) {
   $("preview-image").removeAttribute("src");
   $("file-details").hidden = true;
   const extension = file.extension || "";
+  const format = extension.slice(1).toUpperCase() || "未知类型";
+  $("preview-format").textContent = format;
+  $("meta-format").textContent = format;
+  $("meta-format-label").textContent = "文件类型";
+  $("preview-format").hidden = extension === ".pdf";
   const isImage = imageTypes.has(extension);
+  $("preview-title").textContent = modelTypes.has(extension) ? "3D 预览" : "实时预览";
+  if (file.video) {
+    const video = $("video-preview");
+    $("preview-title").textContent = "视频预览";
+    video.setAttribute("aria-label", file.name);
+    video.poster = `/api/thumbnail/${file.id}`;
+    video.src = `/api/content/${file.id}`;
+    video.hidden = false;
+    return;
+  }
   if (modelTypes.has(extension)) {
     $("model-preview").hidden = false;
     $("model-loading").hidden = false;
@@ -217,12 +278,14 @@ async function selectFile(file) {
     try {
       const [response, viewer] = await Promise.all([
         fetch(`/api/model/${file.id}?job=${encodeURIComponent(modelJob)}`, { signal: modelAbort.signal }),
-        import("/model_viewer.js")
+        import("/model_viewer.js?v=glass")
       ]);
       const data = await response.json();
       if (!response.ok) throw new Error(data.error || "模型读取失败");
       if (version !== selectionVersion) return;
       modelViewer = viewer.createModelViewer($("model-preview"), data);
+      $("meta-format-label").textContent = "预览三角面";
+      $("meta-format").textContent = (data.indices.length / 3).toLocaleString("zh-CN");
       updateModelAppearance();
       $("model-loading").hidden = true;
     } catch (error) {
@@ -234,9 +297,21 @@ async function selectFile(file) {
     return;
   }
   if (extension !== ".pdf" && !isImage) {
-    $("detail-type").textContent = `${extension ? extension.slice(1).toUpperCase() : "未知类型"} 文件`;
-    $("detail-size").textContent = sizeText(file.size);
     $("file-details").hidden = false;
+    if (file.thumbnail) {
+      const image = $("preview-image");
+      image.alt = `${file.name} 的缩略图`;
+      image.src = `/api/thumbnail/${file.id}`;
+      try {
+        await image.decode();
+        if (version !== selectionVersion) return;
+        $("preview-title").textContent = "缩略图";
+        $("file-details").hidden = true;
+        $("image-preview").hidden = false;
+      } catch {
+        if (version === selectionVersion) image.removeAttribute("src");
+      }
+    }
     return;
   }
   try {
@@ -249,7 +324,7 @@ async function selectFile(file) {
       $("image-preview").hidden = false;
     } else {
       $("pdf-frame").hidden = false;
-      $("pdf-frame").src = `/viewer.html?file=${file.id}&name=${encodeURIComponent(file.name)}`;
+      $("pdf-frame").src = `/viewer.html?v=stitch&file=${file.id}&name=${encodeURIComponent(file.name)}`;
     }
   } catch (error) {
     if (version !== selectionVersion) return;
@@ -269,10 +344,13 @@ async function load(refresh = false) {
   $("refresh").classList.add("busy");
   $("notice").hidden = true;
   try {
+    await nasRequest;
+    if (version !== loadVersion || !nasEnabled) return;
     if (refresh) {
       const response = await fetch(`/api/refresh?category=${activeCategory}`, {method: "POST"});
       if (!response.ok) throw new Error("刷新失败，请稍后重试。");
     }
+    if (version !== loadVersion || !nasEnabled) return;
     const response = await fetch(`/api/files?category=${activeCategory}`);
     if (!response.ok) throw new Error("无法读取文件列表。");
     const data = await response.json();
@@ -317,40 +395,29 @@ async function load(refresh = false) {
 }
 function switchCategory(next) {
   if (category === next) return;
-  if (category === "local") {
-    resetLocalSearch();
-    $("tab-local").classList.remove("active");
-    $("tab-local").setAttribute("aria-pressed", "false");
-  }
-  if (next === "local") {
-    category = "local";
-    files = [];
-    closePreview();
-    for (const item of ["local", "files", "models"]) {
-      const active = item === "local";
-      $("tab-" + item).classList.toggle("active", active);
-      $("tab-" + item).setAttribute("aria-pressed", String(active));
-    }
-    $("local-controls").hidden = false;
-    $("total").textContent = "";
-    $("load-status").hidden = true;
-    $("refresh").disabled = false;
-    render();
-    return;
-  }
-  $("local-controls").hidden = true;
+  if (category === "local") window.pywebview?.api?.cancel_folder_search();
+  ++loadVersion;
   category = next;
-  files = [];
+  const local = next === "local";
   closePreview();
-  for (const item of ["files", "models"]) {
-    const active = item === category;
-    $(`tab-${item}`).classList.toggle("active", active);
-    $(`tab-${item}`).setAttribute("aria-pressed", String(active));
+  files = [];
+  localQuery = "";
+  localResultsTruncated = false;
+  localSkipped = 0;
+  for (const tab of ["local", "files", "models"]) {
+    $("tab-" + tab).setAttribute("aria-pressed", String(tab === next));
   }
-  $("source").textContent = category === "files" ? "O:\\AI 文件整理" : "O:\\模型文件整理";
+  document.querySelector(".categories").dataset.category = next;
+  $("local-folder").hidden = !local;
   $("total").textContent = "";
+  $("notice").hidden = true;
+  $("load-status").hidden = true;
+  $("local-search").disabled = false;
+  $("refresh").disabled = false;
+  $("refresh").classList.remove("busy");
+  if (!local) $("source").textContent = "";
   render();
-  load();
+  if (!local) load();
 }
 function resetLocalSearch() {
   ++loadVersion;
@@ -394,29 +461,73 @@ async function searchLocalFiles() {
     }
   }
 }
+function setNasStatus(label, connected = false) {
+  $("nas").classList.toggle("online", connected);
+  $("nas-label").textContent = label;
+  $("nas").title = label;
+}
 async function updateNas() {
   try {
     const response = await fetch("/api/nas");
     if (!response.ok) throw new Error("unavailable");
-    const data = await response.json();
-    $("nas").classList.toggle("online", data.connected);
-    $("nas").title = `NAS ${data.host}：${data.checked === null ? "正在检测" : data.connected ? "SMB 端口连通" : "SMB 端口未连通"}`;
-    $("nas").setAttribute("aria-label", $("nas").title);
+    const status = await response.json();
+    setNasStatus(status.connected ? "NAS 已连接" : "NAS 未连接", status.connected);
   } catch {
-    $("nas").classList.remove("online");
-    $("nas").title = "NAS 状态不可用";
+    setNasStatus("NAS 状态不可用");
+  } finally {
+    setTimeout(updateNas, 10000);
   }
 }
-$("tab-files").addEventListener("click", () => switchCategory("files"));
-$("tab-local").addEventListener("click", () => switchCategory("local"));
-$("tab-models").addEventListener("click", () => switchCategory("models"));
+function setNasMode(next) {
+  const enabled = next !== "local";
+  nasEnabled = enabled;
+  const version = ++nasModeVersion;
+  nasRequest = nasRequest.catch(() => {}).then(async () => {
+    if (version !== nasModeVersion) return;
+    const response = await fetch("/api/nas?enabled=" + Number(enabled), {method: "POST"});
+    if (!response.ok) throw new Error("NAS 开关暂不可用，请重试。");
+  });
+  switchCategory(next);
+  nasRequest.catch((error) => {
+    if (version !== nasModeVersion) return;
+    $("notice").textContent = error.message;
+    $("notice").hidden = false;
+  });
+}
+for (const tab of ["local", "files", "models"]) {
+  $("tab-" + tab).addEventListener("click", () => {
+    if (category === tab) return;
+    if (category === "local" || tab === "local") setNasMode(tab);
+    else switchCategory(tab);
+  });
+}
+for (const filter of filters) {
+  filter.addEventListener("click", () => {
+    const extension = filter.dataset.extensions;
+    const enabled = !activeFilters.delete(extension);
+    if (enabled) activeFilters.add(extension);
+    filter.setAttribute("aria-pressed", String(enabled));
+    render();
+  });
+}
 $("open-folder").addEventListener("click", async () => {
   if (!selected || !window.pywebview?.api) return;
-  const result = await window.pywebview.api.open_folder(selected.id);
-  if (!result.ok) { $("notice").textContent = result.error; $("notice").hidden = false; }
+  try {
+    const result = await window.pywebview.api.open_folder(selected.id);
+    if (!result.ok) throw new Error(result.error);
+  } catch (error) {
+    $("notice").textContent = `无法打开所在目录：${error.message}`;
+    $("notice").hidden = false;
+  }
 });
 $("preview-image").addEventListener("error", () => {
   if (!$("image-preview").hidden) { $("pdf-error").textContent = "无法读取图片，请检查文件或刷新列表。"; $("pdf-error").hidden = false; }
+});
+$("video-preview").addEventListener("error", () => {
+  const video = $("video-preview");
+  if (video.hidden || !video.error) return;
+  $("pdf-error").textContent = "无法播放此视频。请检查文件，或用本机播放器打开。";
+  $("pdf-error").hidden = false;
 });
 $("query").addEventListener("input", () => category === "local" ? resetLocalSearch() : render());
 function handleSearchKeys(event) {
@@ -428,21 +539,28 @@ function handleSearchKeys(event) {
     event.preventDefault();
     query.focus();
     query.select();
-  } else if (event.key === "Escape" && selected) {
+  } else if (event.key === "Escape" && selected && !document.fullscreenElement) {
     event.preventDefault();
     dismissPreview();
   } else if (event.key === "Enter" && fromQuery) {
     if (category === "local" && !$("local-search").disabled) searchLocalFiles();
     if (category !== "local") resultRows.values().next().value?.click();
-  } else if ((fromQuery || fromResult) && !event.altKey && !event.ctrlKey && !event.metaKey &&
-             (event.key === "ArrowDown" || event.key === "ArrowUp") && resultRows.size) {
+  } else if ((fromQuery || fromResult) && !event.altKey && !event.ctrlKey && !event.metaKey && resultRows.size) {
+    const vertical = event.key === "ArrowDown" || event.key === "ArrowUp";
+    const grid = workspace.classList.contains("results-grid");
+    const horizontal = grid && fromResult && (event.key === "ArrowRight" || event.key === "ArrowLeft");
+    if (!vertical && !horizontal) return;
     event.preventDefault();
     if (fromQuery && !$("results").getClientRects().length) closePreview();
-    const direction = event.key === "ArrowDown" ? 1 : -1;
+    const forward = event.key === "ArrowDown" || event.key === "ArrowRight";
     const buttons = Array.from(resultRows.values());
-    const index = fromQuery ? (direction > 0 ? -1 : buttons.length) : buttons.indexOf(event.target);
-    const next = buttons[index + direction] || (direction < 0 ? query : buttons.at(-1));
-    next.focus();
+    if (fromQuery) {
+      (forward ? buttons[0] : buttons.at(-1)).focus();
+      return;
+    }
+    const columns = grid && vertical ? getComputedStyle($("results")).gridTemplateColumns.split(" ").length : 1;
+    const target = buttons[buttons.indexOf(event.target) + (forward ? columns : -columns)];
+    (target || (forward ? buttons.at(-1) : query)).focus();
   }
 }
 document.addEventListener("keydown", handleSearchKeys);
@@ -450,9 +568,21 @@ $("pdf-frame").addEventListener("load", () => {
   $("pdf-frame").contentDocument?.addEventListener("keydown", handleSearchKeys);
 });
 $("sort").addEventListener("change", render);
+for (const view of ["list", "grid"]) {
+  $("view-" + view).addEventListener("click", () => {
+    workspace.classList.toggle("results-grid", view === "grid");
+    $("view-list").setAttribute("aria-pressed", String(view === "list"));
+    $("view-grid").setAttribute("aria-pressed", String(view === "grid"));
+  });
+}
 $("clear").addEventListener("click", () => { $("query").value = ""; category === "local" ? resetLocalSearch() : render(); $("query").focus(); });
 $("refresh").addEventListener("click", () => category === "local" ? searchLocalFiles() : load(true));
-$("local-search").addEventListener("click", searchLocalFiles);
+$("local-search").addEventListener("click", () => {
+  if (category !== "local") resultRows.values().next().value?.click();
+  else if (!localFolder) $("local-folder").click();
+  else if (!$("query").value.trim()) $("query").focus();
+  else searchLocalFiles();
+});
 $("local-folder").addEventListener("click", async () => {
   try {
     const data = await window.pywebview?.api?.choose_search_folder();
@@ -460,7 +590,6 @@ $("local-folder").addEventListener("click", async () => {
     if (!data?.ok) throw new Error(data?.error || "请选择在桌面程序中使用本地搜索。");
     localFolder = data.folder;
     $("local-folder").title = localFolder;
-    $("local-folder-name").textContent = localFolder.split(/[\\/]/).filter(Boolean).pop() || localFolder;
     if (category === "local") {
       resetLocalSearch();
       $("query").focus();
@@ -499,7 +628,6 @@ async function showWindowControls() {
   const controls = $("window-controls");
   if (!controls.hidden) return;
   const dragRegion = $("window-drag-region");
-  dragRegion.classList.add("pywebview-drag-region");
   controls.hidden = false;
   const updateMaximized = async () => setWindowMaximized(await bridge.window_maximized());
   const invoke = async (action) => {
@@ -515,7 +643,30 @@ async function showWindowControls() {
   $("window-minimize").addEventListener("click", () => invoke("minimize"));
   $("window-maximize").addEventListener("click", () => invoke("toggle-maximize"));
   $("window-close").addEventListener("click", () => invoke("close"));
-  dragRegion.addEventListener("dblclick", () => invoke("toggle-maximize"));
+  const hasWindowControl = (event) => event.target.closest("button, a, input, select");
+  dragRegion.addEventListener("dblclick", (event) => {
+    if (!hasWindowControl(event)) invoke("toggle-maximize");
+  });
+  if (typeof bridge.window_begin_move === "function") {
+    let start = null;
+    dragRegion.addEventListener("pointerdown", (event) => {
+      if (event.button === 0 && event.isPrimary && !hasWindowControl(event)) {
+        start = { id: event.pointerId, x: event.screenX, y: event.screenY };
+      }
+    });
+    window.addEventListener("pointermove", (event) => {
+      if (start?.id !== event.pointerId) return;
+      if (!(event.buttons & 1)) {
+        start = null;
+        return;
+      }
+      if (Math.hypot(event.screenX - start.x, event.screenY - start.y) < 4) return;
+      start = null;
+      bridge.window_begin_move().catch(() => {});
+    });
+    window.addEventListener("pointerup", () => { start = null; });
+    window.addEventListener("pointercancel", () => { start = null; });
+  }
   let resizeTimer;
   window.addEventListener("resize", () => {
     clearTimeout(resizeTimer);
@@ -529,6 +680,11 @@ window.addEventListener("pywebviewready", () => {
 });
 $("close-pdf").addEventListener("click", dismissPreview);
 $("model-fit").addEventListener("click", () => modelViewer?.fit());
+$("model-rotate").addEventListener("click", () => {
+  const button = $("model-rotate");
+  button.setAttribute("aria-pressed", String(button.getAttribute("aria-pressed") !== "true"));
+  updateModelAppearance();
+});
 $("model-sun").addEventListener("click", () => {
   const button = $("model-sun");
   button.setAttribute("aria-pressed", String(button.getAttribute("aria-pressed") !== "true"));
@@ -536,7 +692,19 @@ $("model-sun").addEventListener("click", () => {
 });
 $("sun-strength").addEventListener("input", updateModelAppearance);
 $("model-material").addEventListener("change", updateModelAppearance);
-$("model-color").addEventListener("input", updateModelAppearance);
+function updateMaterialColor() {
+  for (const swatch of materialSwatches) {
+    swatch.setAttribute("aria-pressed", String(swatch.dataset.color === $("model-color").value));
+  }
+  updateModelAppearance();
+}
+$("model-color").addEventListener("input", updateMaterialColor);
+for (const swatch of materialSwatches) {
+  swatch.addEventListener("click", () => {
+    $("model-color").value = swatch.dataset.color;
+    updateMaterialColor();
+  });
+}
 icons();
 if (new URLSearchParams(window.location.search).get("rename-warning") === "1") {
   $("rename-warning").hidden = false;
@@ -544,6 +712,6 @@ if (new URLSearchParams(window.location.search).get("rename-warning") === "1") {
   $("exit-renamed").addEventListener("click", () => window.pywebview?.api?.close_warning());
 } else {
   render();
+  setNasMode("local");
   updateNas();
-  setInterval(updateNas, 10000);
 }

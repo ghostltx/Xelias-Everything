@@ -1,4 +1,4 @@
-"""Captionless Windows window with native resizing."""
+"""Captionless Windows window with native moving and resizing."""
 
 import ctypes
 from ctypes import wintypes
@@ -17,6 +17,10 @@ SWP_NOACTIVATE = 0x0010
 WM_NCCALCSIZE = 0x0083
 WM_NCHITTEST = 0x0084
 WM_NCDESTROY = 0x0082
+WM_NCLBUTTONDOWN = 0x00A1
+WM_BEGIN_WINDOW_MOVE = 0x8001
+HTCAPTION = 2
+VK_LBUTTON = 1
 MONITOR_DEFAULTTONEAREST = 2
 DWMWA_WINDOW_CORNER_PREFERENCE = 33
 DWMWCP_ROUND = 2
@@ -63,6 +67,14 @@ user32.IsZoomed.argtypes = (wintypes.HWND,)
 user32.IsZoomed.restype = wintypes.BOOL
 user32.GetWindowRect.argtypes = (wintypes.HWND, ctypes.POINTER(wintypes.RECT))
 user32.GetWindowRect.restype = wintypes.BOOL
+user32.GetCursorPos.argtypes = (ctypes.POINTER(wintypes.POINT),)
+user32.GetCursorPos.restype = wintypes.BOOL
+user32.GetAsyncKeyState.argtypes = (ctypes.c_int,)
+user32.GetAsyncKeyState.restype = ctypes.c_short
+user32.ReleaseCapture.argtypes = ()
+user32.ReleaseCapture.restype = wintypes.BOOL
+user32.PostMessageW.argtypes = (wintypes.HWND, wintypes.UINT, wintypes.WPARAM, wintypes.LPARAM)
+user32.PostMessageW.restype = wintypes.BOOL
 user32.MonitorFromRect.argtypes = (ctypes.POINTER(wintypes.RECT), wintypes.DWORD)
 user32.MonitorFromRect.restype = wintypes.HMONITOR
 user32.GetMonitorInfoW.argtypes = (wintypes.HMONITOR, ctypes.POINTER(MonitorInfo))
@@ -123,6 +135,13 @@ def resize_hit_test(handle, position):
 
 @subclass_proc
 def window_frame_proc(handle, message, wparam, lparam, subclass_id, reference):
+    if message == WM_BEGIN_WINDOW_MOVE:
+        cursor = wintypes.POINT()
+        if not user32.IsZoomed(handle) and user32.GetAsyncKeyState(VK_LBUTTON) < 0 and user32.GetCursorPos(ctypes.byref(cursor)):
+            position = (cursor.x & 0xFFFF) | ((cursor.y & 0xFFFF) << 16)
+            user32.ReleaseCapture()
+            return controls.DefSubclassProc(handle, WM_NCLBUTTONDOWN, HTCAPTION, position)
+        return 0
     if message == WM_NCCALCSIZE and lparam:
         if user32.IsZoomed(handle):
             # The first field of NCCALCSIZE_PARAMS is the proposed client RECT.
@@ -178,5 +197,8 @@ def create_captionless_window(*args, **kwargs):
             window.destroy()
         return None
 
-    window.expose(window_action, window_maximized)
+    def window_begin_move():
+        user32.PostMessageW(native_handle(window), WM_BEGIN_WINDOW_MOVE, 0, 0)
+
+    window.expose(window_action, window_maximized, window_begin_move)
     return window

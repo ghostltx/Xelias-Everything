@@ -6,19 +6,19 @@
 <title>PDF 阅读器</title>
 <style>
 *{box-sizing:border-box;letter-spacing:0} [hidden]{display:none!important}
-body{margin:0;background:#12141a;color:#e9edf7;font:14px "Segoe UI","Microsoft YaHei",sans-serif;height:100vh;display:flex;flex-direction:column}
-.tools{min-height:48px;padding:6px 12px;display:flex;align-items:center;justify-content:center;gap:6px;background:#1a1c24;border-bottom:1px solid #333744;flex-shrink:0;flex-wrap:wrap}
-button{width:32px;height:32px;display:inline-flex;align-items:center;justify-content:center;color:#c7cee2;border:0;background:transparent;border-radius:4px;cursor:pointer}
-button:hover{background:#34394a}button:disabled{opacity:.35;cursor:default}
+body{margin:0;background:#f8fafc;color:#1d1d1f;font:14px "Segoe UI","Microsoft YaHei",sans-serif;height:100vh;display:flex;flex-direction:column}
+.tools{min-height:42px;padding:4px 12px;display:flex;align-items:center;justify-content:center;gap:6px;background:#ffffffde;border-bottom:1px solid #0f172a17;flex-shrink:0;flex-wrap:wrap}
+button{width:30px;height:30px;display:inline-flex;align-items:center;justify-content:center;color:#424245;border:0;background:transparent;border-radius:50%;cursor:pointer}
+button:hover{background:#eaf4ff;color:#0066cc}button:disabled{opacity:.35;cursor:default}
 svg{width:18px;height:18px;stroke-width:1.8}
-.divider{width:1px;height:20px;background:#3a4051;margin:0 6px}
+.divider{width:1px;height:20px;background:#0f172a17;margin:0 6px}
 #pages,#zoom{font-size:13px;white-space:nowrap}#zoom{min-width:45px;text-align:center}
 #viewport{flex:1;min-height:0;overflow:auto;padding:20px 16px;overscroll-behavior:contain}
-.page{position:relative;margin:0 auto 18px;background:#fff;box-shadow:0 3px 14px #0006;overflow:hidden}
+.page{position:relative;margin:0 auto 18px;background:#fff;box-shadow:0 3px 14px #0f172a21;overflow:hidden}
 .page canvas{display:block;position:absolute;inset:0}
 .number{position:absolute;right:8px;top:8px;color:#59645d;background:#fff9;padding:3px 6px;border-radius:3px;font-size:12px}
-#status{padding:40px 20px;text-align:center;color:#a7aec2;line-height:1.8;overflow-wrap:anywhere}
-button:focus-visible{outline:2px solid #a7b6ff;outline-offset:2px}
+#status{padding:40px 20px;text-align:center;color:#515154;line-height:1.8;overflow-wrap:anywhere}
+button:focus-visible{outline:2px solid #0066cc;outline-offset:2px}
 </style>
 <script src="/lucide.min.js" defer></script>
 <script type="module" src="/viewer.js"></script>

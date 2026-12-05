@@ -4,12 +4,12 @@ import { RoomEnvironment } from "/RoomEnvironment.js";
 
 export function createModelViewer(container, data) {
   const scene = new THREE.Scene();
-  scene.background = new THREE.Color(0x181a22);
   const camera = new THREE.PerspectiveCamera(38, 1, 0.01, 10000);
   camera.up.set(0, 0, 1);
-  const renderer = new THREE.WebGLRenderer({ antialias: true });
+  const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true });
   renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
   renderer.outputColorSpace = THREE.SRGBColorSpace;
+  renderer.toneMapping = THREE.ACESFilmicToneMapping;
   renderer.shadowMap.enabled = true;
   renderer.shadowMap.type = THREE.PCFSoftShadowMap;
   const room = new RoomEnvironment();
@@ -22,6 +22,7 @@ export function createModelViewer(container, data) {
   container.prepend(renderer.domElement);
   const controls = new OrbitControls(camera, renderer.domElement);
   controls.enableDamping = true;
+  controls.autoRotateSpeed = .75;
   const geometry = new THREE.BufferGeometry();
   geometry.setAttribute("position", new THREE.Float32BufferAttribute(data.positions, 3));
   geometry.setIndex(data.indices);
@@ -37,6 +38,40 @@ export function createModelViewer(container, data) {
   mesh.receiveShadow = true;
   scene.add(mesh);
   scene.add(new THREE.HemisphereLight(0xe8f1ff, 0x44484a, 1.1));
+  const floorLevel = -dimensions.z / 2 - radius * .008;
+  const footprint = Math.max(Math.hypot(dimensions.x, dimensions.y) / 2, radius * .36);
+  const ringRadius = footprint * 1.23;
+  const floor = new THREE.Mesh(
+    new THREE.PlaneGeometry(radius * 5, radius * 5),
+    new THREE.ShadowMaterial({ opacity: .35 })
+  );
+  floor.position.z = floorLevel;
+  floor.receiveShadow = true;
+  scene.add(floor);
+
+  const ring = new THREE.Mesh(
+    new THREE.RingGeometry(ringRadius * .988, ringRadius, 96),
+    new THREE.MeshBasicMaterial({ vertexColors: true, transparent: true, opacity: .88, toneMapped: false, depthWrite: false })
+  );
+  const ringVertices = ring.geometry.getAttribute("position");
+  const ringColors = new Float32Array(ringVertices.count * 3);
+  const violet = new THREE.Color("#bdcffa");
+  const blue = new THREE.Color("#8cceef");
+  const tint = new THREE.Color();
+  for (let i = 0; i < ringVertices.count; i++) {
+    tint.copy(violet).lerp(blue, (ringVertices.getX(i) / ringRadius + 1) / 2);
+    tint.toArray(ringColors, i * 3);
+  }
+  ring.geometry.setAttribute("color", new THREE.BufferAttribute(ringColors, 3));
+  ring.position.z = floorLevel + radius * .002;
+  scene.add(ring);
+
+  const violetRim = new THREE.DirectionalLight(0xbac5eb, .65);
+  violetRim.position.set(-radius * 3, radius * 2, radius * 1.6);
+  scene.add(violetRim);
+  const blueRim = new THREE.DirectionalLight(0x9dcbff, .85);
+  blueRim.position.set(radius * 3, radius * 3, radius * 2);
+  scene.add(blueRim);
   const sun = new THREE.DirectionalLight(0xffe8bb, 1.7);
   sun.position.set(radius * 2, -radius * 3, radius * 5);
   sun.castShadow = true;
@@ -80,6 +115,9 @@ export function createModelViewer(container, data) {
   draw();
   return {
     fit,
+    setRotation(enabled) {
+      controls.autoRotate = enabled;
+    },
     setSun(enabled, strength) {
       sun.intensity = enabled ? strength : 0;
     },
@@ -101,6 +139,11 @@ export function createModelViewer(container, data) {
       controls.dispose();
       geometry.dispose();
       material.dispose();
+      floor.geometry.dispose();
+      floor.material.dispose();
+      ring.geometry.dispose();
+      ring.material.dispose();
+      sun.shadow.dispose();
       environment.dispose();
       renderer.dispose();
       renderer.domElement.remove();

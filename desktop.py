@@ -18,16 +18,42 @@ class Api:
         self._job = threading.Event()
         self._lock = threading.Lock()
         self._scan_lock = threading.Lock()
+        self._folder_preference = server.APP_DIR / "data" / "last-search-folder.txt"
+
+    def _initial_search_folder(self):
+        try:
+            with self._lock:
+                root = self._root
+                if root is None:
+                    root = Path(self._folder_preference.read_text(encoding="utf-8"))
+            if root.is_absolute() and root.is_dir():
+                return str(root)
+        except (OSError, ValueError):
+            pass
+        return ""
+
+    def _remember_search_folder(self, root):
+        try:
+            self._folder_preference.parent.mkdir(parents=True, exist_ok=True)
+            temporary = self._folder_preference.with_suffix(".tmp")
+            temporary.write_text(str(root), encoding="utf-8")
+            temporary.replace(self._folder_preference)
+        except OSError:
+            # The selected folder remains usable for this session.
+            pass
 
     def choose_search_folder(self):
         try:
-            target = webview.windows[0].create_file_dialog(webview.FileDialog.FOLDER)
+            target = webview.windows[0].create_file_dialog(
+                webview.FileDialog.FOLDER, directory=self._initial_search_folder()
+            )
             if not target:
                 return {"cancelled": True}
             root = Path(target[0] if isinstance(target, (list, tuple)) else target).resolve(strict=True)
             with self._lock:
                 self._job.set()
                 self._root = root
+                self._remember_search_folder(root)
             return {"ok": True, "folder": str(root)}
         except (OSError, ValueError) as error:
             return {"ok": False, "error": str(error)}
@@ -55,6 +81,7 @@ class Api:
                 for key in [key for key, item in server.FILES.items() if item[0] == "local"]:
                     del server.FILES[key]
                 for item in files:
+                    server.add_preview_fields(item)
                     server.FILES[item["id"]] = ("local", Path(item["folder"]) / item["name"])
         return dict(ok=True, files=files, truncated=truncated, skipped=skipped)
 
@@ -141,14 +168,6 @@ def main():
     if not renamed:
         server.load_index()
 
-    def scan_directories():
-        if renamed:
-            return
-        for category in server.ROOTS:
-            server.scan(category)
-    threading.Thread(target=scan_directories, daemon=True).start()
-    if not renamed:
-        threading.Thread(target=server.monitor_nas, daemon=True).start()
     http = server.LocalServer(("127.0.0.1", 0), server.Handler)
     threading.Thread(target=http.serve_forever, daemon=True).start()
     create_captionless_window(
@@ -159,6 +178,7 @@ def main():
         webview.start(gui="edgechromium", private_mode=False,
                       icon=str(server.BASE / "app-icon.ico"))
     finally:
+        server.set_nas_enabled(False)
         http.shutdown()
         http.server_close()
         kernel32.CloseHandle(mutex)
