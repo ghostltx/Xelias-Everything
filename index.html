@@ -8,7 +8,7 @@
   <link rel="stylesheet" href="/style.css?v=0.4.0">
   <script type="importmap">{"imports":{"three":"/three.module.js"}}</script>
   <script src="/lucide.min.js" defer></script>
-  <script src="/app.js?v=0.4.0" defer></script>
+  <script src="/app.js?v=0.4.1" defer></script>
 </head>
 <body>
   <section id="rename-warning" class="rename-warning" role="alertdialog" aria-modal="true" aria-labelledby="rename-title" hidden>
@@ -141,8 +141,14 @@
               </div>
               <div class="model-controls" role="group" aria-label="预览材质">
                 <label for="model-material">材质</label>
-                <select id="model-material" title="预览材质" aria-label="预览材质"><option value="matte">哑光</option><option value="metal">金属</option><option value="plastic">塑料</option><option value="ceramic">陶瓷</option></select>
-                <input id="model-color" type="color" value="#c5cdc9" title="材质颜色" aria-label="材质颜色">
+                <select id="model-material" title="预览材质" aria-label="预览材质">
+                  <option value="metal" data-color="#a9b4c2">金属</option>
+                  <option value="wood" data-color="#9b6b46">木头</option>
+                  <option value="ceramic" data-color="#cdb8a3">陶瓷</option>
+                  <option value="plastic" data-color="#6384a9" selected>塑料</option>
+                  <option value="glass" data-color="#ffffff">玻璃</option>
+                </select>
+                <input id="model-color" type="color" value="#6384a9" title="材质颜色" aria-label="材质颜色">
                 <div class="model-swatches" aria-label="常用颜色" role="group">
                   <button type="button" class="model-swatch" data-color="#85614e" style="--swatch:#85614e" title="胡桃木色" aria-label="胡桃木色" aria-pressed="false"></button>
                   <button type="button" class="model-swatch" data-color="#e5d4bb" style="--swatch:#e5d4bb" title="浅米色" aria-label="浅米色" aria-pressed="false"></button>

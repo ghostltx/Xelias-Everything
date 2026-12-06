@@ -278,7 +278,7 @@ async function selectFile(file) {
     try {
       const [response, viewer] = await Promise.all([
         fetch(`/api/model/${file.id}?job=${encodeURIComponent(modelJob)}`, { signal: modelAbort.signal }),
-        import("/model_viewer.js?v=glass")
+        import("/model_viewer.js?v=0.4.1")
       ]);
       const data = await response.json();
       if (!response.ok) throw new Error(data.error || "模型读取失败");
@@ -691,7 +691,10 @@ $("model-sun").addEventListener("click", () => {
   updateModelAppearance();
 });
 $("sun-strength").addEventListener("input", updateModelAppearance);
-$("model-material").addEventListener("change", updateModelAppearance);
+$("model-material").addEventListener("change", (event) => {
+  $("model-color").value = event.target.selectedOptions[0].dataset.color;
+  updateMaterialColor();
+});
 function updateMaterialColor() {
   for (const swatch of materialSwatches) {
     swatch.setAttribute("aria-pressed", String(swatch.dataset.color === $("model-color").value));
