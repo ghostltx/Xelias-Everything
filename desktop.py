@@ -6,7 +6,7 @@ import sys
 import threading
 
 import webview
-from folder_search import scan_folder
+from folder_search import scan_drives, scan_folder
 import server
 import updater
 from window_chrome import create_captionless_window
@@ -62,16 +62,25 @@ class Api:
         with self._lock:
             self._job.set()
 
+    def clear_search_folder(self):
+        with self._lock:
+            self._job.set()
+            self._root = None
+
     def search_folder(self, query):
         with self._lock:
             root = self._root
             self._job.set()
             job = self._job = threading.Event()
-        if root is None:
-            return {"ok": False, "error": "请先选择文件夹。"}
+        query = query[:256]
         try:
             with self._scan_lock:
-                files, truncated, skipped = scan_folder(root, query[:256], job)
+                if job.is_set():
+                    return {"cancelled": True}
+                if root is None:
+                    files, truncated, skipped = scan_drives(query, job)
+                else:
+                    files, truncated, skipped = scan_folder(root, query, job)
         except (OSError, ValueError) as error:
             return {"ok": False, "error": str(error)}
         with self._lock:

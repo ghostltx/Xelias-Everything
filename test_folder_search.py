@@ -2,8 +2,9 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from threading import Event
 import unittest
+from unittest.mock import patch
 
-from folder_search import scan_folder
+from folder_search import scan_drives, scan_folder
 
 
 class FolderSearchTests(unittest.TestCase):
@@ -36,3 +37,22 @@ class FolderSearchTests(unittest.TestCase):
             self.assertTrue(truncated)
             job.set()
             self.assertEqual(scan_folder(root, "match", job), ([], False, 0))
+
+    def test_drive_search_skips_unavailable_roots_and_caps_combined_results(self):
+        with TemporaryDirectory() as temp:
+            base = Path(temp)
+            first, second = base / "first", base / "second"
+            first.mkdir()
+            second.mkdir()
+            (first / "match1.txt").touch()
+            (second / "match2.txt").touch()
+            (second / "match3.txt").touch()
+            with patch("folder_search.local_drive_roots", return_value=[first, base / "missing", second]):
+                files, truncated, skipped = scan_drives("match", Event(), limit=2)
+                self.assertEqual([f["folder"] for f in files], [str(first), str(second)])
+                self.assertTrue(truncated)
+                self.assertEqual(skipped, 1)
+                self.assertEqual(scan_drives("match", Event(), limit=3)[1:], (False, 1))
+                job = Event()
+                job.set()
+                self.assertEqual(scan_drives("match", job), ([], False, 0))

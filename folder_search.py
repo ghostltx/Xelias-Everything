@@ -1,7 +1,46 @@
+import ctypes
 import hashlib
 import os
 from pathlib import Path
 import stat
+
+
+def local_drive_roots():
+    kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+    kernel32.GetLogicalDrives.argtypes = ()
+    kernel32.GetLogicalDrives.restype = ctypes.c_uint32
+    kernel32.GetDriveTypeW.argtypes = (ctypes.c_wchar_p,)
+    kernel32.GetDriveTypeW.restype = ctypes.c_uint
+    drives = kernel32.GetLogicalDrives()
+    if not drives:
+        raise ctypes.WinError(ctypes.get_last_error())
+    roots = []
+    for index in range(26):
+        if drives & (1 << index):
+            root = f"{chr(ord('A') + index)}:\\"
+            if kernel32.GetDriveTypeW(root) in (2, 3):  # DRIVE_REMOVABLE, DRIVE_FIXED
+                roots.append(Path(root))
+    return roots
+
+
+def scan_drives(query, cancelled, limit=200):
+    if cancelled.is_set() or not query.strip():
+        return [], False, 0
+    files = []
+    skipped = 0
+    for root in local_drive_roots():
+        if cancelled.is_set():
+            return [], False, 0
+        try:
+            matches, truncated, unavailable = scan_folder(root, query, cancelled, limit - len(files))
+        except OSError:
+            skipped += 1
+            continue
+        files.extend(matches)
+        skipped += unavailable
+        if truncated:
+            return files, True, skipped
+    return ([], False, 0) if cancelled.is_set() else (files, False, skipped)
 
 
 def scan_folder(root, query, cancelled, limit=200):

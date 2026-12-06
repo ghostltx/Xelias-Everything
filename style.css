@@ -87,7 +87,8 @@ h1, h2, h3, p, dl, dd { margin: 0; }
 @keyframes spin { to { transform: rotate(360deg); } }
 .nas-status { min-height: 31px; padding: 0 11px; border-color: #fff; border-radius: 99px; font-size: 12px; white-space: nowrap; }
 .nas-dot { width: 7px; height: 7px; border-radius: 50%; background: #818b9d; }
-.nas-status.online .nas-dot { background: #059669; }
+.nas-status[data-state="online"] .nas-dot { background: #059669; }
+.nas-status[data-state="offline"] .nas-dot { background: #dc2626; }
 .window-controls { gap: 2px; padding: 3px 4px; border-radius: 99px; }
 .window-controls .icon-button { width: 25px; height: 25px; }
 .window-controls .icon-button svg { width: 13px; height: 13px; }
@@ -188,6 +189,8 @@ kbd {
   white-space: nowrap;
 }
 #scope-path { overflow: hidden; color: var(--accent); text-overflow: ellipsis; }
+#clear-scope { width: 22px; height: 22px; margin-left: -5px; }
+#clear-scope svg { width: 13px; height: 13px; }
 .scope-filters { gap: 5px; }
 .scope-filters button { color: #424245; font-size: 12px; }
 .scope-filters button:hover, .scope-filters button[aria-pressed="true"] { border-color: #0066cc40; background: #eaf4ff; color: var(--accent); }

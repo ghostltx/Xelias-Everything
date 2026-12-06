@@ -126,8 +126,9 @@ function render() {
     download.className = "icon-button file-download";
     download.href = `/pdf/${file.id}/${encodeURIComponent(file.name)}?download=1`;
     download.download = file.name;
-    download.title = "保存副本";
+    download.title = "保存副本 (D)";
     download.setAttribute("aria-label", `下载 ${file.name}`);
+    download.setAttribute("aria-keyshortcuts", "D");
     download.addEventListener("click", async (event) => {
       if (!window.pywebview?.api) return;
       event.preventDefault();
@@ -156,12 +157,13 @@ function render() {
 }
 function updateSource() {
   if (category === "local") {
-    $("source").textContent = localFolder || "本地 · 未选择文件夹";
+    $("source").textContent = localFolder || "本地全盘";
   }
   const total = $("total");
   const scope = $("scope-path");
-  scope.textContent = category === "local" ? localFolder || "未选择文件夹" : $("source").textContent || "NAS";
+  scope.textContent = $("source").textContent || "NAS";
   scope.title = scope.textContent;
+  $("clear-scope").hidden = category !== "local" || !localFolder;
   total.hidden = category === "local" || !total.textContent;
   $("source-summary").title = [$("source").textContent, total.hidden ? "" : total.textContent].filter(Boolean).join(" · ");
 }
@@ -169,15 +171,11 @@ function updateEmptyState(resultCount, query, matchedCount) {
   const empty = $("empty");
   empty.hidden = resultCount > 0;
   if (empty.hidden) return;
-  const needsFolder = category === "local" && !localFolder;
   const needsQuery = category === "local" && !query.trim();
   let title = "没有匹配的文件";
   let description = "试试其他文件名关键词";
-  if (needsFolder) {
-    title = "选择要搜索的文件夹";
-    description = "选定范围后，输入文件名关键词进行搜索。";
-  } else if (needsQuery) {
-    title = "搜索此文件夹";
+  if (needsQuery) {
+    title = localFolder ? "搜索此文件夹" : "搜索本地全盘";
     description = "输入文件名关键词，按 Enter 搜索。";
   } else if (matchedCount && activeFilters.size) {
     title = "没有符合筛选条件的文件";
@@ -189,8 +187,6 @@ function updateEmptyState(resultCount, query, matchedCount) {
   $("empty-title").textContent = title;
   $("empty-description").textContent = description;
   $("empty-description").hidden = !description;
-  const icon = $("empty-icon");
-  icon.setAttribute("data-lucide", needsFolder ? "folder-search" : "search");
 }
 function setRowSelected(file, active) {
   const button = resultRows.get(file?.id);
@@ -434,10 +430,10 @@ function resetLocalSearch() {
 }
 async function searchLocalFiles() {
   const query = $("query").value.trim();
-  if (!query || !localFolder || category !== "local") return;
+  if (!query || category !== "local" || $("local-search").disabled) return;
   const version = ++loadVersion;
   $("notice").hidden = true;
-  $("load-message").textContent = "正在搜索所选文件夹…";
+  $("load-message").textContent = localFolder ? "正在搜索所选文件夹…" : "正在搜索本地全盘…";
   $("load-status").hidden = false;
   $("local-search").disabled = true;
   try {
@@ -461,8 +457,8 @@ async function searchLocalFiles() {
     }
   }
 }
-function setNasStatus(label, connected = false) {
-  $("nas").classList.toggle("online", connected);
+function setNasStatus(label, state = "unknown") {
+  $("nas").dataset.state = state;
   $("nas-label").textContent = label;
   $("nas").title = label;
 }
@@ -471,7 +467,7 @@ async function updateNas() {
     const response = await fetch("/api/nas");
     if (!response.ok) throw new Error("unavailable");
     const status = await response.json();
-    setNasStatus(status.connected ? "NAS 已连接" : "NAS 未连接", status.connected);
+    setNasStatus(status.connected ? "NAS 已连接" : "NAS 未连接", status.connected ? "online" : "offline");
   } catch {
     setNasStatus("NAS 状态不可用");
   } finally {
@@ -510,16 +506,17 @@ for (const filter of filters) {
     render();
   });
 }
-$("open-folder").addEventListener("click", async () => {
-  if (!selected || !window.pywebview?.api) return;
+async function openContainingFolder(fileId) {
+  if (!fileId || !window.pywebview?.api) return;
   try {
-    const result = await window.pywebview.api.open_folder(selected.id);
+    const result = await window.pywebview.api.open_folder(fileId);
     if (!result.ok) throw new Error(result.error);
   } catch (error) {
     $("notice").textContent = `无法打开所在目录：${error.message}`;
     $("notice").hidden = false;
   }
-});
+}
+$("open-folder").addEventListener("click", () => openContainingFolder(selected?.id));
 $("preview-image").addEventListener("error", () => {
   if (!$("image-preview").hidden) { $("pdf-error").textContent = "无法读取图片，请检查文件或刷新列表。"; $("pdf-error").hidden = false; }
 });
@@ -535,7 +532,9 @@ function handleSearchKeys(event) {
   const query = $("query");
   const fromQuery = event.target === query;
   const fromResult = event.target.classList?.contains("file-select");
-  if ((event.ctrlKey || event.metaKey) && !event.altKey && event.key.toLowerCase() === "k") {
+  const key = event.key.toLowerCase();
+  const row = event.target.closest?.("#results .file-row");
+  if ((event.ctrlKey || event.metaKey) && !event.altKey && key === "k") {
     event.preventDefault();
     query.focus();
     query.select();
@@ -545,6 +544,10 @@ function handleSearchKeys(event) {
   } else if (event.key === "Enter" && fromQuery) {
     if (category === "local" && !$("local-search").disabled) searchLocalFiles();
     if (category !== "local") resultRows.values().next().value?.click();
+  } else if (row && !event.repeat && !event.altKey && !event.ctrlKey && !event.metaKey && (key === "d" || key === "i")) {
+    event.preventDefault();
+    if (key === "d") row.querySelector(".file-download").click();
+    else openContainingFolder(row.dataset.fileId);
   } else if ((fromQuery || fromResult) && !event.altKey && !event.ctrlKey && !event.metaKey && resultRows.size) {
     const vertical = event.key === "ArrowDown" || event.key === "ArrowUp";
     const grid = workspace.classList.contains("results-grid");
@@ -579,7 +582,6 @@ $("clear").addEventListener("click", () => { $("query").value = ""; category ===
 $("refresh").addEventListener("click", () => category === "local" ? searchLocalFiles() : load(true));
 $("local-search").addEventListener("click", () => {
   if (category !== "local") resultRows.values().next().value?.click();
-  else if (!localFolder) $("local-folder").click();
   else if (!$("query").value.trim()) $("query").focus();
   else searchLocalFiles();
 });
@@ -590,6 +592,20 @@ $("local-folder").addEventListener("click", async () => {
     if (!data?.ok) throw new Error(data?.error || "请选择在桌面程序中使用本地搜索。");
     localFolder = data.folder;
     $("local-folder").title = localFolder;
+    if (category === "local") {
+      resetLocalSearch();
+      $("query").focus();
+    }
+  } catch (error) {
+    $("notice").textContent = error.message;
+    $("notice").hidden = false;
+  }
+});
+$("clear-scope").addEventListener("click", async () => {
+  try {
+    await window.pywebview.api.clear_search_folder();
+    localFolder = "";
+    $("local-folder").title = "选择文件夹";
     if (category === "local") {
       resetLocalSearch();
       $("query").focus();
