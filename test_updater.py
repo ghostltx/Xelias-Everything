@@ -94,6 +94,12 @@ class UpdaterTests(unittest.TestCase):
         stage = self.root / "stage"
         stage.mkdir()
         (self.install / "old.txt").write_text("old", encoding="utf-8")
+        old_data = self.install / "data"
+        old_data.mkdir()
+        config_name = "NAS 路径配置.md"
+        custom_config = "文件目录 = P:\\资料\n"
+        (old_data / config_name).write_text(custom_config, encoding="utf-8")
+        (old_data / "index.sqlite3").write_bytes(b"index")
         shutil.copyfile(Path(os.environ["WINDIR"]) / "System32" / "where.exe", stage / "test.exe")
         (stage / "new.txt").write_text("new", encoding="utf-8")
         self.state.mkdir()
@@ -103,6 +109,9 @@ class UpdaterTests(unittest.TestCase):
                         str(self.install), str(stage), str(updater.PENDING), "test.exe"],
                        cwd=self.root, check=True, timeout=20, capture_output=True)
         self.assertTrue((self.install / "new.txt").exists())
+        self.assertEqual((self.install / "data" / config_name).read_text(encoding="utf-8"),
+                         custom_config)
+        self.assertEqual((self.install / "data" / "index.sqlite3").read_bytes(), b"index")
         backups = list(self.root.glob("app.backup-*"))
         self.assertEqual(len(backups), 1)
         self.assertTrue((backups[0] / "old.txt").exists())

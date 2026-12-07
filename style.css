@@ -88,6 +88,8 @@ h1, h2, h3, p, dl, dd { margin: 0; }
 .nas-status { min-height: 31px; padding: 0 11px; border-color: #fff; border-radius: 99px; font-size: 12px; white-space: nowrap; }
 .nas-dot { width: 7px; height: 7px; border-radius: 50%; background: #818b9d; }
 .nas-status[data-state="online"] .nas-dot { background: #059669; }
+.nas-status[data-state="partial"] .nas-dot { background: #d97706; }
+.nas-status[data-state="inaccessible"] .nas-dot,
 .nas-status[data-state="offline"] .nas-dot { background: #dc2626; }
 .window-controls { gap: 2px; padding: 3px 4px; border-radius: 99px; }
 .window-controls .icon-button { width: 25px; height: 25px; }

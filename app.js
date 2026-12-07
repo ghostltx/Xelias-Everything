@@ -457,21 +457,48 @@ async function searchLocalFiles() {
     }
   }
 }
-function setNasStatus(label, state = "unknown") {
+function setNasStatus(label, state = "unknown", detail = label) {
   $("nas").dataset.state = state;
   $("nas-label").textContent = label;
-  $("nas").title = label;
+  $("nas").title = detail;
 }
 async function updateNas() {
+  let nextPoll = 10000;
   try {
     const response = await fetch("/api/nas");
     if (!response.ok) throw new Error("unavailable");
     const status = await response.json();
-    setNasStatus(status.connected ? "NAS 已连接" : "NAS 未连接", status.connected ? "online" : "offline");
+    if (status.state === "config_error") {
+      setNasStatus("NAS 配置有误", "offline", status.error);
+      return;
+    }
+    if (status.checking) nextPoll = 1000;
+    if (status.checked === null) {
+      setNasStatus("NAS 检测中");
+      return;
+    }
+    const labels = {
+      online: "NAS 已连接",
+      partial: "NAS 部分目录可用",
+      inaccessible: "NAS 目录不可访问",
+      offline: "NAS 未连接",
+    };
+    const directoryLabels = {
+      readable: "可读取",
+      denied: "权限不足",
+      missing: "目录不存在",
+      unavailable: "无法读取",
+    };
+    const directoryDetails = Object.values(status.directories).map(
+      ({ path, state }) => `${path}：${directoryLabels[state]}`
+    );
+    const smb = status.smb_reachable ? "SMB 主机可达" : "SMB 主机不可达";
+    const label = labels[status.state];
+    setNasStatus(label, status.state, [label, smb, ...directoryDetails].join("\n"));
   } catch {
     setNasStatus("NAS 状态不可用");
   } finally {
-    setTimeout(updateNas, 10000);
+    setTimeout(updateNas, nextPoll);
   }
 }
 function setNasMode(next) {
@@ -481,7 +508,10 @@ function setNasMode(next) {
   nasRequest = nasRequest.catch(() => {}).then(async () => {
     if (version !== nasModeVersion) return;
     const response = await fetch("/api/nas?enabled=" + Number(enabled), {method: "POST"});
-    if (!response.ok) throw new Error("NAS 开关暂不可用，请重试。");
+    if (!response.ok) {
+      const status = await response.json().catch(() => ({}));
+      throw new Error(status.error || "NAS 开关暂不可用，请重试。");
+    }
   });
   switchCategory(next);
   nasRequest.catch((error) => {

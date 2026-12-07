@@ -43,19 +43,22 @@ import model_convert
 
 
 BASE = Path(getattr(sys, "_MEIPASS", Path(__file__).resolve().parent))
-ROOTS = {"files": Path("O:/AI 文件整理"), "models": Path("O:/模型文件整理")}
-NAS_HOST = "192.168.100.61"
+APP_DIR = Path(sys.executable).resolve().parent if getattr(sys, "frozen", False) else BASE
+NAS_CONFIG_NAME = "NAS 路径配置.md"
+ROOTS = {}
+NAS_HOST = None
+NAS_CONFIG_ERROR = None
 APP_ID = hashlib.sha256(str(BASE).encode()).hexdigest()[:20]
 STATE = BASE / ".runtime.json"
 INDEX_LOCK = threading.Lock()
 SCAN_LOCK = threading.Lock()
 FILES = {}
 RECORDS = {"files": [], "models": []}
-SCAN_INFO = {category: dict(root=str(root), available=True, loading=True,
-                            syncing=True, errors=[], scanned=None, total=0, bytes=0)
-             for category, root in ROOTS.items()}
-NAS_STATUS = {"connected": False, "checked": None}
+SCAN_INFO = {}
+NAS_STATUS = {"connected": False, "state": "unknown", "checked": None, "checking": False}
 NAS_STATUS_LOCK = threading.Lock()
+NAS_CHECK_INTERVAL = 10
+NAS_LAST_CHECK = None
 NAS_SESSION = None
 MODEL_EXTENSIONS = {".3dm", ".stp", ".step", ".fbx", ".obj", ".dwg", ".dxf",
                     ".blend", ".gltf", ".glb", ".stl", ".3ds", ".dae", ".skp",
@@ -75,8 +78,59 @@ MODEL_CACHE = OrderedDict()
 MODEL_ACTIVE = {"job": None, "process": None}
 MODEL_CANCELLED = set()
 
-APP_DIR = Path(sys.executable).resolve().parent if getattr(sys, "frozen", False) else BASE
 INDEX_PATH = APP_DIR / "data" / "index.sqlite3"
+
+
+def load_nas_config(config_path, template_path):
+    try:
+        text = config_path.read_text(encoding="utf-8-sig")
+    except FileNotFoundError:
+        text = template_path.read_text(encoding="utf-8-sig")
+        try:
+            config_path.parent.mkdir(parents=True, exist_ok=True)
+            with config_path.open("x", encoding="utf-8") as config:
+                config.write(text)
+        except FileExistsError:
+            text = config_path.read_text(encoding="utf-8-sig")
+        except OSError:
+            pass  # The bundled defaults still work when the program directory is read-only.
+
+    fields = {}
+    for line in text.splitlines():
+        name, separator, value = line.partition("=")
+        name = name.strip()
+        if separator and name in {"文件目录", "模型目录", "SMB 主机"}:
+            if name in fields:
+                raise ValueError(f"「{name}」重复填写")
+            fields[name] = value.strip()
+
+    roots = {}
+    for category, name in (("files", "文件目录"), ("models", "模型目录")):
+        path = Path(fields.get(name, ""))
+        if not path.is_absolute():
+            raise ValueError(f"「{name}」需要填写绝对路径")
+        roots[category] = path
+    host = fields.get("SMB 主机", "")
+    if not host or any(char.isspace() or char in "/\\" for char in host):
+        raise ValueError("「SMB 主机」需要填写主机名或 IP 地址")
+    return roots, host
+
+
+def configure_nas():
+    global ROOTS, NAS_HOST, NAS_CONFIG_ERROR
+    try:
+        ROOTS, NAS_HOST = load_nas_config(APP_DIR / "data" / NAS_CONFIG_NAME, BASE / NAS_CONFIG_NAME)
+    except (OSError, ValueError) as error:
+        ROOTS, NAS_HOST = {}, None
+        NAS_CONFIG_ERROR = f"请检查 data/{NAS_CONFIG_NAME}，保存后重启程序。{error}"
+    else:
+        NAS_CONFIG_ERROR = None
+    SCAN_INFO.clear()
+    SCAN_INFO.update({
+        category: dict(root=str(root), available=True, loading=True, syncing=True,
+                       errors=[], scanned=None, total=0, bytes=0)
+        for category, root in ROOTS.items()
+    })
 
 
 def index_connection():
@@ -416,16 +470,60 @@ def scan_nas(cancelled):
         scan(category, cancelled)
 
 
+def probe_nas_directory(root):
+    try:
+        with os.scandir(root) as entries:
+            next(entries, None)
+    except PermissionError:
+        return "denied"
+    except (FileNotFoundError, NotADirectoryError):
+        return "missing"
+    except OSError:
+        return "unavailable"
+    return "readable"
+
+
+def refresh_nas_status():
+    global NAS_LAST_CHECK
+    try:
+        try:
+            with socket.create_connection((NAS_HOST, 445), timeout=2):
+                smb_reachable = True
+        except OSError:
+            smb_reachable = False
+
+        directories = {
+            category: dict(path=str(root), state=probe_nas_directory(root))
+            for category, root in ROOTS.items()
+        }
+        readable = sum(directory["state"] == "readable" for directory in directories.values())
+        connected = bool(readable) and readable == len(directories)
+        if connected:
+            state = "online"
+        elif readable:
+            state = "partial"
+        elif smb_reachable:
+            state = "inaccessible"
+        else:
+            state = "offline"
+
+        with NAS_STATUS_LOCK:
+            NAS_STATUS.update(connected=connected, state=state, smb_reachable=smb_reachable,
+                              directories=directories, checked=time.time())
+    finally:
+        with NAS_STATUS_LOCK:
+            NAS_LAST_CHECK = time.monotonic()
+            NAS_STATUS["checking"] = False
+
+
 def nas_status():
+    if NAS_CONFIG_ERROR:
+        return dict(connected=False, state="config_error", error=NAS_CONFIG_ERROR)
     with NAS_STATUS_LOCK:
-        checked = NAS_STATUS["checked"]
-        if checked is None or time.time() - checked >= 10:
-            try:
-                with socket.create_connection((NAS_HOST, 445), timeout=2):
-                    connected = True
-            except OSError:
-                connected = False
-            NAS_STATUS.update(connected=connected, checked=time.time())
+        due = NAS_LAST_CHECK is None or time.monotonic() - NAS_LAST_CHECK >= NAS_CHECK_INTERVAL
+        if due and not NAS_STATUS["checking"]:
+            NAS_STATUS["checking"] = True
+            threading.Thread(target=refresh_nas_status, daemon=True).start()
         return dict(NAS_STATUS, host=NAS_HOST)
 
 
@@ -518,6 +616,9 @@ class Handler(BaseHTTPRequestHandler):
             enabled = parameters.get("enabled", [""])[0]
             if enabled not in {"0", "1"}:
                 self.json_reply(400, {"error": "无效的 NAS 开关状态。"})
+                return
+            if enabled == "1" and NAS_CONFIG_ERROR:
+                self.json_reply(409, dict(error=NAS_CONFIG_ERROR))
                 return
             set_nas_enabled(enabled == "1")
             self.json_reply(200, dict(ok=True))
@@ -697,6 +798,7 @@ def main():
     except OSError:
         server = LocalServer(("127.0.0.1", 0), Handler)
     url = f"http://127.0.0.1:{server.server_port}/"
+    configure_nas()
     load_index()
     thread = threading.Thread(target=server.serve_forever, daemon=True)
     thread.start()

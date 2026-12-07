@@ -2,6 +2,7 @@ __pycache__/
 *.py[cod]
 .runtime.json
 .startup.lock
+/data/NAS 路径配置.md
 build/
 dist/
 *.spec

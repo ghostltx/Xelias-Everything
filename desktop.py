@@ -175,6 +175,7 @@ def main():
             updater.start_check()
 
     if not renamed:
+        server.configure_nas()
         server.load_index()
 
     http = server.LocalServer(("127.0.0.1", 0), server.Handler)
