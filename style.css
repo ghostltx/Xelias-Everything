@@ -82,7 +82,19 @@ h1, h2, h3, p, dl, dd { margin: 0; }
 .icon-button { width: 33px; height: 33px; padding: 0; border: 0; border-radius: 50%; background: transparent; }
 .icon-button:hover:not(:disabled) { background: #e8edf4; color: var(--ink); }
 .header-actions > .icon-button { width: 36px; height: 36px; }
-.update-ready { color: var(--accent); }
+#install-update { flex: 0 0 36px; position: relative; }
+#install-update > span { display: none; }
+#install-update[data-state="ready"] > .update-install-icon,
+#install-update[data-state="downloading"] > .update-progress,
+#install-update:not([data-state="ready"], [data-state="downloading"]) > .update-check-icon { display: grid; place-items: center; }
+#install-update[data-state="ready"], #install-update[data-state="downloading"] { color: #087c55; }
+#install-update[data-state="error"] { color: #b3262e; border-color: #e8a7ac; }
+#install-update[aria-disabled="true"] { cursor: default; }
+.update-progress { position: absolute; inset: 0; font-size: 9px; font-weight: 700; font-variant-numeric: tabular-nums; }
+#install-update .update-progress svg { position: absolute; inset: 1px; width: 32px; height: 32px; transform: rotate(-90deg); stroke: currentColor; stroke-width: 2; }
+.update-track { opacity: .18; }
+.update-feedback { margin: 4px 12px 0; color: #9f2433; font-size: 12px; overflow-wrap: anywhere; }
+.update-feedback[data-state="available"] { color: var(--muted); }
 #refresh.busy svg { animation: spin 1s linear infinite; }
 @keyframes spin { to { transform: rotate(360deg); } }
 .nas-status { min-height: 31px; padding: 0 11px; border-color: #fff; border-radius: 99px; font-size: 12px; white-space: nowrap; }

@@ -30,6 +30,7 @@ class UpdaterTests(unittest.TestCase):
         self.patches = [patch.object(updater, "INSTALL_DIR", self.install),
                         patch.object(updater, "STATE_DIR", self.state),
                         patch.object(updater, "PENDING", self.state / "pending.json"),
+                        patch.object(updater, "STATUS", {"state": "idle", "version": "0.2.2"}),
                         patch.object(updater, "VERSION", "0.2.2")]
         for item in self.patches:
             item.start()
@@ -69,6 +70,32 @@ class UpdaterTests(unittest.TestCase):
         self.assertFalse((self.root / "outside").exists())
         self.assertEqual(list(self.root.glob(".file-model-update-*")), [])
 
+    def test_source_checks_for_new_release_without_downloading(self):
+        with patch.object(updater, "INSTALL_DIR", None), \
+                patch.object(updater, "release_metadata", return_value=({"tag_name": "v0.2.3"}, "")):
+            updater.check_and_download()
+        self.assertEqual(updater.get_status()["state"], "available")
+        self.assertEqual(updater.get_status()["latest"], "v0.2.3")
+        self.assertFalse(updater.PENDING.exists())
+
+    def test_check_retry_surfaces_failure_and_preserves_verified_download(self):
+        entries = {"文件与模型/文件与模型.exe": b"exe", "文件与模型/_internal/core.dll": b"dll"}
+        self.run_download(entries)
+        previous = updater.pending_update()
+        with patch.object(updater, "release_metadata", side_effect=TimeoutError("test timeout")):
+            updater.check_and_download()
+        self.assertIn("test timeout", updater.get_status()["message"])
+        with patch.object(updater, "release_metadata", return_value=({"tag_name": "v0.2.3"}, "")):
+            updater.check_and_download()
+        self.assertEqual(updater.get_status()["state"], "ready")
+        self.assertEqual(updater.pending_update(), previous)
+
+    def test_repeated_install_is_ignored(self):
+        updater.set_status("installing", "already running")
+        with patch.object(updater.subprocess, "Popen") as launch:
+            self.assertFalse(updater.apply_pending()["ok"])
+        launch.assert_not_called()
+
     def test_version_comparison(self):
         self.assertGreater(updater.version_tuple("v0.10.0"), updater.version_tuple("v0.2.0"))
         with self.assertRaises(ValueError):
@@ -90,33 +117,60 @@ class UpdaterTests(unittest.TestCase):
             request, None, 302, "Found", {}, "https://release-assets.githubusercontent.com/file")
         self.assertIsNone(redirected.get_header("Authorization"))
 
-    def test_install_helper_replaces_directory_and_keeps_backup(self):
+    def run_install_helper(self, stage, confirms_start):
+        self.state.mkdir()
+        updater.PENDING.write_text("{}", encoding="utf-8")
+        token = "1" * 32
+        if confirms_start:
+            (self.state / f"ready-{token}").touch()
+        subprocess.run(["powershell.exe", "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass",
+                        "-File", str(Path(updater.__file__).with_name("apply-update.ps1")), "99999999",
+                        str(self.install), str(stage), str(updater.PENDING), "test.exe", token],
+                       cwd=self.root, check=True, timeout=20, capture_output=True)
+        time.sleep(1)
+
+    def make_install_fixture(self):
         stage = self.root / "stage"
         stage.mkdir()
         (self.install / "old.txt").write_text("old", encoding="utf-8")
+        (self.install / "_internal").mkdir()
+        (self.install / "_internal" / "old.txt").write_text("old program", encoding="utf-8")
+        (stage / "_internal").mkdir()
+        (stage / "_internal" / "new.txt").write_text("new program", encoding="utf-8")
         old_data = self.install / "data"
         old_data.mkdir()
         config_name = "NAS 路径配置.md"
         custom_config = "文件目录 = P:\\资料\n"
         (old_data / config_name).write_text(custom_config, encoding="utf-8")
         (old_data / "index.sqlite3").write_bytes(b"index")
-        shutil.copyfile(Path(os.environ["WINDIR"]) / "System32" / "where.exe", stage / "test.exe")
-        (stage / "new.txt").write_text("new", encoding="utf-8")
-        self.state.mkdir()
-        updater.PENDING.write_text("{}", encoding="utf-8")
-        subprocess.run(["powershell.exe", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File",
-                        str(Path(updater.__file__).with_name("apply-update.ps1")), "99999999",
-                        str(self.install), str(stage), str(updater.PENDING), "test.exe"],
-                       cwd=self.root, check=True, timeout=20, capture_output=True)
-        self.assertTrue((self.install / "new.txt").exists())
+        probe = Path(os.environ["WINDIR"]) / "System32" / "where.exe"
+        shutil.copyfile(probe, self.install / "test.exe")
+        shutil.copyfile(probe, stage / "test.exe")
+        return stage, config_name, custom_config
+
+    def test_install_helper_replaces_program_files_and_keeps_user_data(self):
+        stage, config_name, custom_config = self.make_install_fixture()
+        self.run_install_helper(stage, confirms_start=True)
+        self.assertTrue((self.install / "_internal" / "new.txt").exists())
+        self.assertTrue((self.install / "old.txt").exists())
         self.assertEqual((self.install / "data" / config_name).read_text(encoding="utf-8"),
                          custom_config)
         self.assertEqual((self.install / "data" / "index.sqlite3").read_bytes(), b"index")
         backups = list(self.root.glob("app.backup-*"))
         self.assertEqual(len(backups), 1)
-        self.assertTrue((backups[0] / "old.txt").exists())
+        self.assertTrue((backups[0] / "_internal" / "old.txt").exists())
         self.assertFalse(updater.PENDING.exists())
-        time.sleep(1)
+
+    def test_install_helper_rolls_back_if_new_program_exits(self):
+        stage, config_name, custom_config = self.make_install_fixture()
+        self.run_install_helper(stage, confirms_start=False)
+        self.assertTrue((self.install / "_internal" / "old.txt").exists())
+        self.assertTrue((self.install / "test.exe").exists())
+        self.assertTrue((stage / "_internal" / "new.txt").exists())
+        self.assertTrue(updater.PENDING.exists())
+        self.assertIn("the new application exited", (self.state / "install-error.txt").read_text().lower())
+        self.assertEqual((self.install / "data" / config_name).read_text(encoding="utf-8"),
+                         custom_config)
 
 
 if __name__ == "__main__":

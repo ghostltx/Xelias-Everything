@@ -645,22 +645,74 @@ $("clear-scope").addEventListener("click", async () => {
     $("notice").hidden = false;
   }
 });
+const updateButton = $("install-update");
+const updateFeedback = $("update-feedback");
+const busyUpdateStates = new Set(["idle", "checking", "downloading", "preparing", "installing"]);
 let updateTimer;
-async function refreshUpdateStatus() {
-  if (!window.pywebview?.api) return;
-  try {
-    const status = await window.pywebview.api.update_status();
-    const active = ["checking", "downloading", "preparing"].includes(status.state);
-    $("install-update").hidden = status.state !== "ready";
-    clearTimeout(updateTimer);
-    if (active) updateTimer = setTimeout(refreshUpdateStatus, 800);
-  } catch { /* The next launch will retry the update check. */ }
+let updateStatus = {state: "idle"};
+let updateActionPending = false;
+
+function renderUpdateStatus(status) {
+  updateStatus = status;
+  updateButton.dataset.state = status.state;
+  const progress = status.state === "downloading" ? status.progress : null;
+  $("update-arc").setAttribute("stroke-dasharray", progress === null ? "0 100" : `${progress} ${100 - progress}`);
+  const percentage = progress === null ? "" : `${progress}%`;
+  $("update-percent").textContent = percentage;
+  const message = [status.message, percentage].filter(Boolean).join(" ");
+  const action = status.state === "ready" ? "" :
+    status.state === "error" ? "点击重试" : busyUpdateStates.has(status.state) ? "" : "点击检查更新";
+  const description = [`当前版本 ${status.version || "—"}`, `目标版本 ${status.latest || "—"}`, message,
+    status.install_error || action].filter(Boolean).join("\n");
+  updateButton.title = description;
+  updateButton.setAttribute("aria-label", description.replaceAll("\n", "，"));
+  updateButton.setAttribute("aria-disabled", String(updateActionPending || busyUpdateStates.has(status.state)));
+  const feedback = [
+    status.install_error && `安装失败，已恢复旧版。原因：${status.install_error}`,
+    (status.state === "error" || status.state === "available") && status.message,
+    (status.state === "error" || (status.install_error && status.state === "ready")) && "点击顶部更新按钮重试。",
+  ].filter(Boolean).join(" ");
+  updateFeedback.dataset.state = status.state;
+  updateFeedback.hidden = !feedback;
+  if (updateFeedback.textContent !== feedback) updateFeedback.textContent = feedback;
 }
-$("install-update").addEventListener("click", async () => {
+
+async function refreshUpdateStatus() {
+  clearTimeout(updateTimer);
   try {
-    const result = await window.pywebview.api.install_update();
-    if (!result.ok) alert(`更新安装失败：${result.error}`);
-  } catch (error) { alert(`更新安装失败：${error.message}`); }
+    const response = await fetch("/api/update", {cache: "no-store"});
+    if (!response.ok) throw new Error("无法获取更新状态");
+    renderUpdateStatus(await response.json());
+    if (busyUpdateStates.has(updateStatus.state)) {
+      updateTimer = setTimeout(refreshUpdateStatus, 300);
+    }
+  } catch (error) {
+    renderUpdateStatus({...updateStatus, state: "error", message: error.message});
+  }
+}
+
+updateButton.addEventListener("click", async () => {
+  if (updateActionPending || busyUpdateStates.has(updateStatus.state)) return;
+  updateActionPending = true;
+  const installing = updateStatus.state === "ready";
+  if (installing) renderUpdateStatus({...updateStatus, state: "installing", message: "正在重启并安装…"});
+  try {
+    if (installing) {
+      const install = window.pywebview?.api?.install_update;
+      if (!install) throw new Error("请在桌面软件中安装更新。");
+      const result = await install();
+      if (!result.ok) throw new Error(result.error);
+    } else {
+      const response = await fetch("/api/update/check", {method: "POST"});
+      if (!response.ok) throw new Error("无法重新检查更新");
+      await refreshUpdateStatus();
+    }
+  } catch (error) {
+    renderUpdateStatus({...updateStatus, state: "error", message: error.message});
+  } finally {
+    updateActionPending = false;
+    renderUpdateStatus(updateStatus);
+  }
 });
 function setWindowMaximized(maximized) {
   workspace.classList.toggle("window-maximized", maximized);
@@ -721,7 +773,7 @@ async function showWindowControls() {
   await updateMaximized();
 }
 window.addEventListener("pywebviewready", () => {
-  refreshUpdateStatus();
+  window.pywebview?.api?.interface_ready?.();
   showWindowControls().catch(() => {});
 });
 $("close-pdf").addEventListener("click", dismissPreview);
@@ -763,4 +815,5 @@ if (new URLSearchParams(window.location.search).get("rename-warning") === "1") {
   render();
   setNasMode("local");
   updateNas();
+  refreshUpdateStatus();
 }

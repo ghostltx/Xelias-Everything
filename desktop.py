@@ -2,8 +2,10 @@ import os
 import ctypes
 from pathlib import Path
 import shutil
+import subprocess
 import sys
 import threading
+import winreg
 
 import webview
 from folder_search import scan_drives, scan_folder
@@ -13,7 +15,8 @@ from window_chrome import create_captionless_window
 
 
 class Api:
-    def __init__(self):
+    def __init__(self, restart_token=None):
+        self._restart_token = restart_token
         self._root = None
         self._job = threading.Event()
         self._lock = threading.Lock()
@@ -98,12 +101,8 @@ class Api:
         webview.windows[0].destroy()
         return {"ok": True}
 
-    def update_status(self):
-        return updater.get_status()
-
-    def check_update(self):
-        updater.start_check()
-        return updater.get_status()
+    def interface_ready(self):
+        updater.confirm_restart(self._restart_token)
 
     def install_update(self):
         result = updater.apply_pending()
@@ -147,8 +146,39 @@ class Api:
             return {"ok": False, "error": str(error)}
 
 
+def webview_runtime_installed():
+    key = r"Software\Microsoft\EdgeUpdate\Clients\{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}"
+    for root, view in ((winreg.HKEY_CURRENT_USER, 0),
+                       (winreg.HKEY_LOCAL_MACHINE, winreg.KEY_WOW64_32KEY),
+                       (winreg.HKEY_LOCAL_MACHINE, winreg.KEY_WOW64_64KEY)):
+        try:
+            with winreg.OpenKey(root, key, 0, winreg.KEY_READ | view) as handle:
+                version = winreg.QueryValueEx(handle, "pv")[0]
+                if any(int(part) for part in version.split(".")):
+                    return True
+        except (OSError, ValueError):
+            pass
+    return False
+
+
+def ensure_webview_runtime():
+    if webview_runtime_installed():
+        return
+    installer = server.BASE / "MicrosoftEdgeWebView2RuntimeInstallerX64.exe"
+    if not installer.is_file():
+        raise OSError("缺少 Microsoft Edge WebView2 运行时，请使用完整 Windows 压缩包。")
+    result = subprocess.run([str(installer), "/silent", "/install"],
+                            creationflags=subprocess.CREATE_NO_WINDOW,
+                            stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                            stderr=subprocess.DEVNULL, timeout=180)
+    if not webview_runtime_installed():
+        raise OSError(f"无法安装 Microsoft Edge WebView2，退出代码 {result.returncode}。")
+
+
 def main():
     renamed = getattr(sys, "frozen", False) and Path(sys.executable).name != updater.EXECUTABLE
+    restart_token = next((arg.split("=", 1)[1] for arg in sys.argv[1:]
+                          if arg.startswith("--update-restart=")), None)
     kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
     kernel32.CreateMutexW.argtypes = (ctypes.c_void_p, ctypes.c_bool, ctypes.c_wchar_p)
     kernel32.CreateMutexW.restype = ctypes.c_void_p
@@ -158,21 +188,20 @@ def main():
     mutex = kernel32.CreateMutexW(None, False, mutex_name)
     if not mutex:
         raise ctypes.WinError(ctypes.get_last_error())
-    if ctypes.get_last_error() == 183:
+    if ctypes.get_last_error() == 183 or updater.installation_in_progress(restart_token):
         kernel32.CloseHandle(mutex)
         return
 
-    test_build = ((server.APP_DIR / ".local-test-build").exists() or
-                  (server.BASE / ".local-test-build").exists())
-    if not test_build and not renamed:
-        if updater.pending_update():
-            result = updater.apply_pending()
-            if result["ok"]:
-                kernel32.CloseHandle(mutex)
-                return
-            updater.set_status("error", f"更新安装失败：{result['error']}")
-        else:
-            updater.start_check()
+    if not renamed:
+        updater.restore_install_error()
+        updater.start_check()
+
+    try:
+        ensure_webview_runtime()
+    except (OSError, subprocess.TimeoutExpired) as error:
+        ctypes.windll.user32.MessageBoxW(None, str(error), "Xelias Everything", 0x10)
+        kernel32.CloseHandle(mutex)
+        return
 
     if not renamed:
         server.configure_nas()
@@ -182,7 +211,7 @@ def main():
     threading.Thread(target=http.serve_forever, daemon=True).start()
     create_captionless_window(
         "文件与模型", f"http://127.0.0.1:{http.server_port}/" + ("?rename-warning=1" if renamed else ""),
-        js_api=Api(), width=1440, height=900, min_size=(800, 600),
+        js_api=Api(restart_token), width=1440, height=900, min_size=(800, 600),
         background_color="#111213")
     try:
         webview.start(gui="edgechromium", private_mode=False,

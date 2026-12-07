@@ -49,7 +49,17 @@
         </nav>
         <div class="header-actions">
           <span id="nas" class="nas-status" role="status"><span class="nas-dot" aria-hidden="true"></span><span id="nas-label">NAS 检测中</span></span>
-          <button id="install-update" class="icon-button update-ready" type="button" title="更新已准备好，点击重启并安装" aria-label="更新已准备好，点击重启并安装" hidden><i data-lucide="arrow-up"></i></button>
+          <button id="install-update" class="icon-button" type="button" data-state="checking" title="正在检查更新" aria-label="正在检查更新">
+            <span class="update-check-icon" aria-hidden="true"><i data-lucide="refresh-cw"></i></span>
+            <span class="update-install-icon" aria-hidden="true"><i data-lucide="arrow-up"></i></span>
+            <span class="update-progress" aria-hidden="true">
+              <svg viewBox="0 0 34 34" fill="none">
+                <circle class="update-track" cx="17" cy="17" r="15" />
+                <circle id="update-arc" cx="17" cy="17" r="15" pathLength="100" stroke-dasharray="0 100" />
+              </svg>
+              <span id="update-percent"></span>
+            </span>
+          </button>
           <button id="refresh" class="icon-button" type="button" title="刷新列表" aria-label="刷新列表"><i data-lucide="refresh-cw"></i></button>
           <div id="window-controls" class="window-controls" role="group" aria-label="窗口操作" hidden>
             <button id="window-minimize" class="icon-button" type="button" title="最小化" aria-label="最小化"><i data-lucide="minus" aria-hidden="true"></i></button>
@@ -58,6 +68,7 @@
           </div>
         </div>
       </header>
+      <p id="update-feedback" class="update-feedback" role="status" hidden></p>
       <section class="search-band" aria-label="文件搜索">
         <div class="search-box" role="search">
           <i data-lucide="search" aria-hidden="true"></i>

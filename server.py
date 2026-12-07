@@ -40,6 +40,7 @@ if not getattr(sys, "frozen", False):
                     _DLL_SEARCH_HANDLES.append(os.add_dll_directory(str(_dll_dir)))
 
 import model_convert
+import updater
 
 
 BASE = Path(getattr(sys, "_MEIPASS", Path(__file__).resolve().parent))
@@ -583,6 +584,8 @@ class Handler(BaseHTTPRequestHandler):
             self.json_reply(200, data)
         elif route == "/api/nas":
             self.json_reply(200, nas_status())
+        elif route == "/api/update":
+            self.json_reply(200, updater.get_status())
         elif route.startswith("/api/thumbnail/"):
             self.thumbnail(route.split("/")[3], head)
         elif route.startswith("/api/model/"):
@@ -612,6 +615,10 @@ class Handler(BaseHTTPRequestHandler):
             return
         parsed = urllib.parse.urlsplit(self.path)
         parameters = urllib.parse.parse_qs(parsed.query)
+        if parsed.path == "/api/update/check":
+            updater.start_check(retry=True)
+            self.json_reply(202, updater.get_status())
+            return
         if parsed.path == "/api/nas":
             enabled = parameters.get("enabled", [""])[0]
             if enabled not in {"0", "1"}:
@@ -800,6 +807,7 @@ def main():
     url = f"http://127.0.0.1:{server.server_port}/"
     configure_nas()
     load_index()
+    updater.start_check()
     thread = threading.Thread(target=server.serve_forever, daemon=True)
     thread.start()
     temporary = STATE.with_suffix(".tmp")
