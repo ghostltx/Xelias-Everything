@@ -95,8 +95,6 @@ h1, h2, h3, p, dl, dd { margin: 0; }
 .update-track { opacity: .18; }
 .update-feedback { margin: 4px 12px 0; color: #9f2433; font-size: 12px; overflow-wrap: anywhere; }
 .update-feedback[data-state="available"] { color: var(--muted); }
-#refresh.busy svg { animation: spin 1s linear infinite; }
-@keyframes spin { to { transform: rotate(360deg); } }
 .nas-status { min-height: 31px; padding: 0 11px; border-color: #fff; border-radius: 99px; font-size: 12px; white-space: nowrap; }
 .nas-dot { width: 7px; height: 7px; border-radius: 50%; background: #818b9d; }
 .nas-status[data-state="online"] .nas-dot { background: #059669; }
@@ -430,7 +428,7 @@ mark { border-radius: 3px; background: #0066cc17; color: inherit; }
 }
 @media (prefers-reduced-motion: reduce) {
   .segment-lens, .file-row { transition: none; }
-  .progress-track::after, .model-progress::after, #refresh.busy svg { animation: none; }
+  .progress-track::after, .model-progress::after { animation: none; }
 }
 @media (prefers-reduced-transparency: reduce) {
   .library, .reader, .search-box, .model-tools, .model-controls { background: #fff; backdrop-filter: none; }

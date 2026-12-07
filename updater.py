@@ -16,7 +16,7 @@ import uuid
 import zipfile
 
 
-VERSION = "0.4.4"
+VERSION = "0.4.5"
 RELEASE_URL = "https://api.github.com/repos/ghostltx/file-model-library/releases/latest"
 EXECUTABLE = "文件与模型.exe"
 INSTALL_DIR = Path(sys.executable).resolve().parent if getattr(sys, "frozen", False) else None

@@ -328,7 +328,7 @@ async function selectFile(file) {
     $("pdf-error").hidden = false;
   }
 }
-async function load(refresh = false) {
+async function load() {
   const version = ++loadVersion;
   const activeCategory = category;
   let scanning = true;
@@ -336,16 +336,9 @@ async function load(refresh = false) {
   $("load-message").textContent = "正在读取文件列表…";
   $("load-status").hidden = false;
   $("empty").hidden = true;
-  $("refresh").disabled = true;
-  $("refresh").classList.add("busy");
   $("notice").hidden = true;
   try {
     await nasRequest;
-    if (version !== loadVersion || !nasEnabled) return;
-    if (refresh) {
-      const response = await fetch(`/api/refresh?category=${activeCategory}`, {method: "POST"});
-      if (!response.ok) throw new Error("刷新失败，请稍后重试。");
-    }
     if (version !== loadVersion || !nasEnabled) return;
     const response = await fetch(`/api/files?category=${activeCategory}`);
     if (!response.ok) throw new Error("无法读取文件列表。");
@@ -384,8 +377,6 @@ async function load(refresh = false) {
   } finally {
     if (version === loadVersion) {
       if (!scanning) $("load-status").hidden = true;
-      $("refresh").disabled = false;
-      $("refresh").classList.remove("busy");
     }
   }
 }
@@ -409,8 +400,6 @@ function switchCategory(next) {
   $("notice").hidden = true;
   $("load-status").hidden = true;
   $("local-search").disabled = false;
-  $("refresh").disabled = false;
-  $("refresh").classList.remove("busy");
   if (!local) $("source").textContent = "";
   render();
   if (!local) load();
@@ -609,7 +598,6 @@ for (const view of ["list", "grid"]) {
   });
 }
 $("clear").addEventListener("click", () => { $("query").value = ""; category === "local" ? resetLocalSearch() : render(); $("query").focus(); });
-$("refresh").addEventListener("click", () => category === "local" ? searchLocalFiles() : load(true));
 $("local-search").addEventListener("click", () => {
   if (category !== "local") resultRows.values().next().value?.click();
   else if (!$("query").value.trim()) $("query").focus();
