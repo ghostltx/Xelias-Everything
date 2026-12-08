@@ -262,7 +262,7 @@ def main():
     http = server.LocalServer(("127.0.0.1", 0), server.Handler)
     threading.Thread(target=http.serve_forever, daemon=True).start()
     window = create_captionless_window(
-        "文件与模型", f"http://127.0.0.1:{http.server_port}/" + ("?rename-warning=1" if renamed else ""),
+        "Xelias Everything", f"http://127.0.0.1:{http.server_port}/" + ("?rename-warning=1" if renamed else ""),
         js_api=Api(restart_token), width=1440, height=900, min_size=(800, 600),
         background_color="#111213")
     if not renamed:

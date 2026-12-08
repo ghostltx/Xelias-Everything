@@ -47,25 +47,25 @@ class UpdaterTests(unittest.TestCase):
                 archive.writestr(name, data)
         payload = content.getvalue()
         tag = "v0.2.3"
-        name = f"file-model-library-{tag}-windows.zip"
+        name = f"Xelias-Everything-{tag}-windows.zip"
         digest = "0" * 64 if corrupt_digest else hashlib.sha256(payload).hexdigest()
         release = {"tag_name": tag, "assets": [{"name": name, "state": "uploaded", "size": len(payload),
-                   "digest": "sha256:" + digest, "browser_download_url": f"https://github.com/ghostltx/file-model-library/releases/download/{tag}/{name}"}]}
+                   "digest": "sha256:" + digest, "browser_download_url": f"https://github.com/ghostltx/Xelias-Everything/releases/download/{tag}/{name}"}]}
         with patch.object(updater.urllib.request, "urlopen", side_effect=[Response(json.dumps(release).encode()), Response(payload)]):
             updater.check_and_download()
 
     def test_download_and_pending_update(self):
-        self.run_download({"文件与模型/文件与模型.exe": b"exe", "文件与模型/_internal/core.dll": b"dll"})
+        self.run_download({"Xelias Everything/Xelias Everything.exe": b"exe", "Xelias Everything/_internal/core.dll": b"dll"})
         self.assertEqual(updater.get_status()["state"], "ready")
         pending = updater.pending_update()
         self.assertEqual(pending["version"], "v0.2.3")
         self.assertEqual((Path(pending["stage"]) / "_internal/core.dll").read_bytes(), b"dll")
 
     def test_rejects_bad_digest_and_traversal(self):
-        self.run_download({"文件与模型/文件与模型.exe": b"exe"}, corrupt_digest=True)
+        self.run_download({"Xelias Everything/Xelias Everything.exe": b"exe"}, corrupt_digest=True)
         self.assertEqual(updater.get_status()["state"], "error")
         self.assertIsNone(updater.pending_update())
-        self.run_download({"文件与模型/../outside": b"bad"})
+        self.run_download({"Xelias Everything/../outside": b"bad"})
         self.assertEqual(updater.get_status()["state"], "error")
         self.assertFalse((self.root / "outside").exists())
         self.assertEqual(list(self.root.glob(".file-model-update-*")), [])
@@ -79,7 +79,7 @@ class UpdaterTests(unittest.TestCase):
         self.assertFalse(updater.PENDING.exists())
 
     def test_check_retry_surfaces_failure_and_preserves_verified_download(self):
-        entries = {"文件与模型/文件与模型.exe": b"exe", "文件与模型/_internal/core.dll": b"dll"}
+        entries = {"Xelias Everything/Xelias Everything.exe": b"exe", "Xelias Everything/_internal/core.dll": b"dll"}
         self.run_download(entries)
         previous = updater.pending_update()
         with patch.object(updater, "release_metadata", side_effect=TimeoutError("test timeout")):

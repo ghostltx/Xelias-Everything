@@ -2,7 +2,14 @@
 
 Windows 桌面文件检索工具。支持本地全盘或指定文件夹搜索，也能浏览 NAS 上的文件和三维模型。
 
-## 本次版本 v0.4.6
+## 本次版本 v0.4.7
+
+- 本地可执行文件、程序目录与窗口标题全部统一更名为 **Xelias Everything**（`Xelias Everything.exe`），同步更新程序名称保护提示及配套说明文档。
+- 顶部更新检查按钮图标由刷新图标更换为云下载图标（`cloud-download`）。
+- GitHub 仓库与发布包命名同步调整为 **Xelias-Everything**（发布包附件命名为 `Xelias-Everything-v版本号-windows.zip`）。
+- 由于程序目录与 EXE 文件名由 `文件与模型` 更名为 `Xelias Everything`，`v0.4.6` 及更早版本无法通过内置自动更新直接升级到 `v0.4.7`，请从 GitHub Releases 下载新版压缩包解压使用（保留原 `data` 目录即可延续 NAS 配置与本地索引）。
+
+## v0.4.6
 
 - 应用图标换成蓝色玻璃质感的放大镜，背景透明。任务栏、窗口和 exe 文件都使用新图标。
 - 搜索结果同时显示文件和文件夹。点击文件夹结果，或从资源管理器拖一个文件夹到「搜索结果」面板，可以把它设为本地搜索范围，并列出当前层的子文件夹和文件。输入关键词会实时筛选，按 Enter 搜索该文件夹及其全部子目录。
@@ -99,11 +106,11 @@ Windows 桌面文件检索工具。支持本地全盘或指定文件夹搜索，
 
 ## 安装和使用
 
-从 Releases 下载 Windows x64 压缩包，整体解压到本地可写目录，再双击其中的 `文件与模型.exe`。适用于 Windows 10/11。把 `_internal` 与 EXE 放在同一目录，无需另装 Python 或手动执行依赖安装命令。
+从 Releases 下载 Windows x64 压缩包，整体解压到本地可写目录，再双击其中的 `Xelias Everything.exe`。适用于 Windows 10/11。把 `_internal` 与 EXE 放在同一目录，无需另装 Python 或手动执行依赖安装命令。
 
 更新在后台下载。绿色向上箭头出现后，由你点击开始安装。没有点击的已校验更新会保留到下次启动。更新失败时，顶部会显示原因和重试提示。旧版程序文件的备份保存在程序目录旁。更新私有仓库需要已登录的 GitHub CLI，或通过环境变量 `GH_TOKEN` / `GITHUB_TOKEN` 提供有仓库读取权限的令牌。
 
-发布者需要让 `updater.py` 的 `VERSION` 与 GitHub Release 标签一致，用 `desktop.spec` 打包，并通过 `FILE_MODEL_WEBVIEW2_INSTALLER` 指定微软 x64 WebView2 Evergreen 独立安装程序。正式发布的 ZIP 附件命名为 `file-model-library-v版本号-windows.zip`，包内包含 `文件与模型` 目录，GitHub 附件须提供 SHA-256 校验值。
+发布者需要让 `updater.py` 的 `VERSION` 与 GitHub Release 标签一致，用 `desktop.spec` 打包，并通过 `FILE_MODEL_WEBVIEW2_INSTALLER` 指定微软 x64 WebView2 Evergreen 独立安装程序。正式发布的 ZIP 附件命名为 `Xelias-Everything-v版本号-windows.zip`，包内包含 `Xelias Everything` 目录，GitHub 附件须提供 SHA-256 校验值。
 
 首次启动时，程序在 EXE 同级的 `data` 文件夹中生成 `NAS 路径配置.md`。修改「文件目录」和「模型目录」等号右侧的路径，保存后重启程序即可生效。两项默认是 `O:\AI 文件整理` 和 `O:\模型文件整理`，也支持直接填写 UNC 共享路径。切换到另一台 NAS 时，同步修改「SMB 主机」。自动更新会保留 `data` 中的配置。
 

@@ -16,9 +16,9 @@ import uuid
 import zipfile
 
 
-VERSION = "0.4.6"
-RELEASE_URL = "https://api.github.com/repos/ghostltx/file-model-library/releases/latest"
-EXECUTABLE = "文件与模型.exe"
+VERSION = "0.4.7"
+RELEASE_URL = "https://api.github.com/repos/ghostltx/Xelias-Everything/releases/latest"
+EXECUTABLE = "Xelias Everything.exe"
 INSTALL_DIR = Path(sys.executable).resolve().parent if getattr(sys, "frozen", False) else None
 STATE_DIR = Path(os.environ.get("LOCALAPPDATA", tempfile.gettempdir())) / "FileModelLibrary" / hashlib.sha256(str(INSTALL_DIR).encode()).hexdigest()[:20]
 PENDING = STATE_DIR / "pending.json"
@@ -162,11 +162,11 @@ def check_and_download():
         if pending and version_tuple(pending["version"]) >= version_tuple(tag):
             set_status("ready", "已通过 SHA-256 校验，点击重启安装。", latest=pending["version"])
             return
-        expected_name = f"file-model-library-{tag}-windows.zip"
+        expected_name = f"Xelias-Everything-{tag}-windows.zip"
         asset = next((item for item in release["assets"] if item["name"] == expected_name and item.get("state") == "uploaded"), None)
         if not asset or not re.fullmatch(r"sha256:[0-9a-fA-F]{64}", asset.get("digest") or ""):
             raise ValueError("发布包或 SHA-256 校验值不可用")
-        expected_url = f"https://github.com/ghostltx/file-model-library/releases/download/{tag}/{expected_name}"
+        expected_url = f"https://github.com/ghostltx/Xelias-Everything/releases/download/{tag}/{expected_name}"
         if asset.get("browser_download_url") != expected_url:
             raise ValueError("发布包下载地址无效")
         STATE_DIR.mkdir(parents=True, exist_ok=True)
@@ -180,7 +180,7 @@ def check_and_download():
         headers = {"User-Agent": "FileModelLibrary-Updater"}
         if token:
             asset_url = asset.get("url", "")
-            if not re.fullmatch(r"https://api\.github\.com/repos/ghostltx/file-model-library/releases/assets/\d+", asset_url):
+            if not re.fullmatch(r"https://api\.github\.com/repos/ghostltx/Xelias-Everything/releases/assets/\d+", asset_url):
                 raise ValueError("发布包 API 地址无效")
             headers.update(Authorization=f"Bearer {token}", Accept="application/octet-stream")
             request = urllib.request.Request(asset_url, headers=headers)
@@ -203,8 +203,8 @@ def check_and_download():
         with zipfile.ZipFile(archive_path) as archive:
             for entry in archive.infolist():
                 path = PurePosixPath(entry.filename)
-                if path.is_absolute() or len(path.parts) < 2 or path.parts[0] != "文件与模型" or any(part in ("..", ".") or ":" in part or "\\" in part for part in path.parts):
-                    if entry.is_dir() and entry.filename.rstrip("/") == "文件与模型":
+                if path.is_absolute() or len(path.parts) < 2 or path.parts[0] != "Xelias Everything" or any(part in ("..", ".") or ":" in part or "\\" in part for part in path.parts):
+                    if entry.is_dir() and entry.filename.rstrip("/") == "Xelias Everything":
                         continue
                     raise ValueError("更新包包含无效路径")
                 if (entry.external_attr >> 16) & 0o170000 == 0o120000:
