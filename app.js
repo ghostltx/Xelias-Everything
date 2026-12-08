@@ -518,6 +518,11 @@ function setNasStatus(label, state = "unknown", detail = label) {
   $("nas").dataset.state = state;
   $("nas-label").textContent = label;
   $("nas").title = detail;
+  const nasConnected = state === "online" || state === "partial";
+  document.querySelector(".categories").dataset.nas = String(nasConnected);
+  $("tab-files").hidden = !nasConnected;
+  $("tab-models").hidden = !nasConnected;
+  if (!nasConnected && category !== "local") setNasMode("local");
 }
 async function updateNas() {
   let nextPoll = 10000;

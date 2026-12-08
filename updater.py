@@ -16,7 +16,7 @@ import uuid
 import zipfile
 
 
-VERSION = "0.4.7"
+VERSION = "0.4.8"
 RELEASE_URL = "https://api.github.com/repos/ghostltx/Xelias-Everything/releases/latest"
 EXECUTABLE = "Xelias Everything.exe"
 INSTALL_DIR = Path(sys.executable).resolve().parent if getattr(sys, "frozen", False) else None

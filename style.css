@@ -131,6 +131,14 @@ h1, h2, h3, p, dl, dd { margin: 0; }
   pointer-events: none;
   transition: transform .36s cubic-bezier(.34, 1.45, .64, 1);
 }
+.categories[data-nas="false"] {
+  grid-template-columns: minmax(0, 1fr);
+  justify-self: center;
+  width: min(100%, 120px);
+}
+.categories[data-nas="false"] .segment-lens {
+  width: calc(100% - 8px);
+}
 .categories[data-category="files"] .segment-lens { transform: translateX(100%); }
 .categories[data-category="models"] .segment-lens { transform: translateX(200%); }
 .category, .secondary, .search-action {

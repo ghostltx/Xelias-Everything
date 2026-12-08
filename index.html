@@ -41,11 +41,11 @@
     <div class="command-header">
       <header id="window-drag-region" class="topbar">
         <div class="app-title"><span class="app-icon"><i data-lucide="box" aria-hidden="true"></i></span><div class="app-brand"><h1>Xelias Everything</h1><p>本地磁盘 &amp; NAS 极速检索</p></div></div>
-        <nav class="categories" aria-label="搜索范围" data-category="local">
+        <nav class="categories" aria-label="搜索范围" data-category="local" data-nas="false">
           <span class="segment-lens" aria-hidden="true"></span>
           <button id="tab-local" class="category" type="button" aria-pressed="true"><i data-lucide="hard-drive" aria-hidden="true"></i><span>本地盘</span></button>
-          <button id="tab-files" class="category" type="button" aria-pressed="false"><i data-lucide="server" aria-hidden="true"></i><span>NAS 文件</span></button>
-          <button id="tab-models" class="category" type="button" aria-pressed="false"><i data-lucide="boxes" aria-hidden="true"></i><span>NAS 模型</span></button>
+          <button id="tab-files" class="category" type="button" aria-pressed="false" hidden><i data-lucide="server" aria-hidden="true"></i><span>NAS 文件</span></button>
+          <button id="tab-models" class="category" type="button" aria-pressed="false" hidden><i data-lucide="boxes" aria-hidden="true"></i><span>NAS 模型</span></button>
         </nav>
         <div class="header-actions">
           <span id="nas" class="nas-status" role="status"><span class="nas-dot" aria-hidden="true"></span><span id="nas-label">NAS 检测中</span></span>
