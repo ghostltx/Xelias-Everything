@@ -4,7 +4,7 @@ from threading import Event
 import unittest
 from unittest.mock import patch
 
-from folder_search import scan_drives, scan_folder
+from folder_search import list_folder, scan_drives, scan_folder
 
 
 class FolderSearchTests(unittest.TestCase):
@@ -38,6 +38,29 @@ class FolderSearchTests(unittest.TestCase):
             job.set()
             self.assertEqual(scan_folder(root, "match", job), ([], False, 0))
 
+    def test_matching_directories_are_search_results(self):
+        with TemporaryDirectory() as temp:
+            root = Path(temp)
+            directory = root / "model assets"
+            directory.mkdir()
+            (directory / "other.txt").touch()
+            results, truncated, skipped = scan_folder(root, "model assets", Event())
+            self.assertEqual(len(results), 1)
+            self.assertEqual(results[0]["path"], str(directory))
+            self.assertTrue(results[0]["is_directory"])
+            self.assertFalse(truncated)
+            self.assertEqual(skipped, 0)
+
+    def test_directories_and_files_share_the_result_limit(self):
+        with TemporaryDirectory() as temp:
+            root = Path(temp)
+            (root / "match-folder").mkdir()
+            (root / "match-file.txt").touch()
+            results, truncated, skipped = scan_folder(root, "match", Event(), limit=1)
+            self.assertEqual(len(results), 1)
+            self.assertTrue(truncated)
+            self.assertEqual(skipped, 0)
+
     def test_drive_search_skips_unavailable_roots_and_caps_combined_results(self):
         with TemporaryDirectory() as temp:
             base = Path(temp)
@@ -56,3 +79,19 @@ class FolderSearchTests(unittest.TestCase):
                 job = Event()
                 job.set()
                 self.assertEqual(scan_drives("match", job), ([], False, 0))
+
+    def test_folder_listing_shows_direct_children_only(self):
+        with TemporaryDirectory() as temp:
+            root = Path(temp)
+            (root / "child").mkdir()
+            (root / "child" / "nested.txt").touch()
+            (root / "top.pdf").write_bytes(b"PDF")
+            files, truncated, skipped = list_folder(root, Event())
+            self.assertEqual(sorted((f["name"], f["is_directory"]) for f in files),
+                             [("child", True), ("top.pdf", False)])
+            self.assertEqual((truncated, skipped), (False, 0))
+            files, truncated, _ = list_folder(root, Event(), limit=1)
+            self.assertEqual((len(files), truncated), (1, True))
+            job = Event()
+            job.set()
+            self.assertEqual(list_folder(root, job), ([], False, 0))

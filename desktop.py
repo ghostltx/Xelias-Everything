@@ -1,3 +1,4 @@
+import json
 import os
 import ctypes
 from pathlib import Path
@@ -8,7 +9,7 @@ import threading
 import winreg
 
 import webview
-from folder_search import scan_drives, scan_folder
+from folder_search import list_folder, scan_drives, scan_folder
 import server
 import updater
 from window_chrome import create_captionless_window
@@ -86,6 +87,25 @@ class Api:
                     files, truncated, skipped = scan_folder(root, query, job)
         except (OSError, ValueError) as error:
             return {"ok": False, "error": str(error)}
+        return self._publish_local(job, files, truncated, skipped)
+
+    def list_search_folder(self):
+        with self._lock:
+            root = self._root
+            self._job.set()
+            job = self._job = threading.Event()
+        if root is None:
+            return {"ok": False, "error": "尚未选择文件夹。"}
+        try:
+            with self._scan_lock:
+                if job.is_set():
+                    return {"cancelled": True}
+                files, truncated, skipped = list_folder(root, job)
+        except (OSError, ValueError) as error:
+            return {"ok": False, "error": str(error)}
+        return self._publish_local(job, files, truncated, skipped)
+
+    def _publish_local(self, job, files, truncated, skipped):
         with self._lock:
             if job.is_set():
                 return {"cancelled": True}
@@ -93,6 +113,8 @@ class Api:
                 for key in [key for key, item in server.FILES.items() if item[0] == "local"]:
                     del server.FILES[key]
                 for item in files:
+                    if item.get("is_directory"):
+                        continue
                     server.add_preview_fields(item)
                     server.FILES[item["id"]] = ("local", Path(item["folder"]) / item["name"])
         return dict(ok=True, files=files, truncated=truncated, skipped=skipped)
@@ -145,6 +167,23 @@ class Api:
         except OSError as error:
             return {"ok": False, "error": str(error)}
 
+    def open_search_folder(self, folder):
+        try:
+            path = Path(folder).resolve(strict=True)
+            if not path.is_dir():
+                return {"ok": False, "error": "此搜索结果不再是一个可访问的文件夹。"}
+            if path.is_junction():
+                return {"ok": False, "error": "无法通过目录联接访问此文件夹。"}
+            if path != Path(folder).absolute():
+                return {"ok": False, "error": "无法打开链接或重解析文件夹。"}
+            with self._lock:
+                self._job.set()
+                self._root = path
+                self._remember_search_folder(path)
+            return {"ok": True, "folder": str(path)}
+        except (OSError, ValueError) as error:
+            return {"ok": False, "error": str(error)}
+
 
 def webview_runtime_installed():
     key = r"Software\Microsoft\EdgeUpdate\Clients\{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}"
@@ -173,6 +212,19 @@ def ensure_webview_runtime():
                             stderr=subprocess.DEVNULL, timeout=180)
     if not webview_runtime_installed():
         raise OSError(f"无法安装 Microsoft Edge WebView2，退出代码 {result.returncode}。")
+
+
+def enable_folder_drop(window):
+    from webview.dom import DOMEventHandler
+
+    def dropped(event):
+        files = event.get("dataTransfer", {}).get("files", [])
+        paths = [file.get("pywebviewFullPath") for file in files]
+        window.run_js("window.handleFolderDrop(" + json.dumps(paths) + ")")
+
+    panel = window.dom.get_element(".library")
+    if panel is not None:
+        panel.on("drop", DOMEventHandler(dropped, prevent_default=True))
 
 
 def main():
@@ -209,10 +261,12 @@ def main():
 
     http = server.LocalServer(("127.0.0.1", 0), server.Handler)
     threading.Thread(target=http.serve_forever, daemon=True).start()
-    create_captionless_window(
+    window = create_captionless_window(
         "文件与模型", f"http://127.0.0.1:{http.server_port}/" + ("?rename-warning=1" if renamed else ""),
         js_api=Api(restart_token), width=1440, height=900, min_size=(800, 600),
         background_color="#111213")
+    if not renamed:
+        window.events.loaded += enable_folder_drop
     try:
         webview.start(gui="edgechromium", private_mode=False,
                       icon=str(server.BASE / "app-icon.ico"))

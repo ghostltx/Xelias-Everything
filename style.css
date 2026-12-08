@@ -273,6 +273,9 @@ main {
 .file-row.selected { border-color: #0066cc47; background: white; box-shadow: 0 4px 12px #0066cc0d; }
 .file-select { display: flex; align-items: center; flex: 1; min-width: 0; min-height: 63px; gap: 10px; padding: 8px 5px 8px 10px; border: 0; border-radius: inherit; background: transparent; color: var(--ink); text-align: left; }
 .file-select:focus-visible { outline-offset: -2px; }
+.directory-row .file-select { min-height: 52px; }
+.directory-icon { width: 19px; height: 19px; margin-inline: 11px 3px; color: #9a6700; }
+.directory-row .file-folder { color: var(--muted); }
 .file-badge { position: relative; display: grid; place-items: center; flex: 0 0 auto; width: 40px; height: 40px; overflow: hidden; border: 1px solid var(--quiet); border-radius: 12px; background: #f0f1f3; color: #424245; }
 .file-badge svg { width: 20px; height: 20px; }
 .selected .file-badge { border-color: #0066cc24; background: #edf5ff; color: var(--accent); }

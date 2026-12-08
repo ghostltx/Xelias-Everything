@@ -63,23 +63,51 @@ def scan_folder(root, query, cancelled, limit=200):
                             continue
                         if entry.is_dir(follow_symlinks=False):
                             pending.append(entry.path)
-                        elif all(term in entry.name.lower() for term in terms):
+                        if all(term in entry.name.lower() for term in terms):
                             info = entry.stat(follow_symlinks=False)
-                            if not stat.S_ISREG(info.st_mode):
+                            is_directory = stat.S_ISDIR(info.st_mode)
+                            if not is_directory and not stat.S_ISREG(info.st_mode):
                                 continue
                             if len(files) == limit:
                                 return files, True, skipped
-                            path = Path(entry.path)
-                            files.append(dict(
-                                id=hashlib.sha256(os.fsencode(str(path))).hexdigest()[:32],
-                                name=entry.name, folder=str(path.parent),
-                                extension=path.suffix.lower(), size=info.st_size,
-                                modified=info.st_mtime,
-                            ))
+                            files.append(result_entry(Path(entry.path), info, is_directory))
                     except OSError:
                         skipped += 1
         except OSError:
             if folder == root:
                 raise
             skipped += 1
-    return files, False, skipped
+    return ([], False, 0) if cancelled.is_set() else (files, False, skipped)
+
+
+def result_entry(path, info, is_directory):
+    return dict(
+        id=hashlib.sha256(os.fsencode(str(path))).hexdigest()[:32],
+        name=path.name, folder=str(path.parent),
+        extension="" if is_directory else path.suffix.lower(),
+        size=0 if is_directory else info.st_size,
+        modified=info.st_mtime, path=str(path), is_directory=is_directory,
+    )
+
+
+def list_folder(root, cancelled, limit=5000):
+    """List only the direct children of root (no recursion)."""
+    items = []
+    skipped = 0
+    with os.scandir(root) as entries:
+        for entry in entries:
+            if cancelled.is_set():
+                return [], False, 0
+            try:
+                if entry.is_symlink() or entry.is_junction():
+                    continue
+                info = entry.stat(follow_symlinks=False)
+                is_directory = stat.S_ISDIR(info.st_mode)
+                if not is_directory and not stat.S_ISREG(info.st_mode):
+                    continue
+                if len(items) == limit:
+                    return items, True, skipped
+                items.append(result_entry(Path(entry.path), info, is_directory))
+            except OSError:
+                skipped += 1
+    return ([], False, 0) if cancelled.is_set() else (items, False, skipped)
