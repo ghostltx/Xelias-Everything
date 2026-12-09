@@ -40,7 +40,6 @@ if not getattr(sys, "frozen", False):
                     _DLL_SEARCH_HANDLES.append(os.add_dll_directory(str(_dll_dir)))
 
 import model_convert
-import updater
 
 
 BASE = Path(getattr(sys, "_MEIPASS", Path(__file__).resolve().parent))
@@ -199,8 +198,6 @@ def save_index(category, records, scanned):
 def valid_path(category, path):
     try:
         path = Path(path).absolute()
-        if category == "local":
-            return path.resolve(strict=True) == path and path.is_file()
         root = ROOTS.get(category)
         return bool(root and nas_session() is not None and path.resolve().is_relative_to(root.resolve()))
     except (OSError, ValueError):
@@ -584,8 +581,6 @@ class Handler(BaseHTTPRequestHandler):
             self.json_reply(200, data)
         elif route == "/api/nas":
             self.json_reply(200, nas_status())
-        elif route == "/api/update":
-            self.json_reply(200, updater.get_status())
         elif route.startswith("/api/thumbnail/"):
             self.thumbnail(route.split("/")[3], head)
         elif route.startswith("/api/model/"):
@@ -615,10 +610,6 @@ class Handler(BaseHTTPRequestHandler):
             return
         parsed = urllib.parse.urlsplit(self.path)
         parameters = urllib.parse.parse_qs(parsed.query)
-        if parsed.path == "/api/update/check":
-            updater.start_check(retry=True)
-            self.json_reply(202, updater.get_status())
-            return
         if parsed.path == "/api/nas":
             enabled = parameters.get("enabled", [""])[0]
             if enabled not in {"0", "1"}:
@@ -652,7 +643,7 @@ class Handler(BaseHTTPRequestHandler):
     def model(self, file_id, head=False, job=""):
         with INDEX_LOCK:
             item = FILES.get(file_id)
-        if not item or item[0] not in {"models", "local"}:
+        if not item or item[0] != "models":
             self.reply(404, head=head)
             return
         category, path = item
@@ -807,7 +798,6 @@ def main():
     url = f"http://127.0.0.1:{server.server_port}/"
     configure_nas()
     load_index()
-    updater.start_check()
     thread = threading.Thread(target=server.serve_forever, daemon=True)
     thread.start()
     temporary = STATE.with_suffix(".tmp")

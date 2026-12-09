@@ -13,8 +13,8 @@ class NasConfigTests(unittest.TestCase):
             config = Path(temp) / "data" / server.NAS_CONFIG_NAME
             template = server.BASE / server.NAS_CONFIG_NAME
             defaults, host = server.load_nas_config(config, template)
-            self.assertEqual(defaults, {"files": Path(r"O:\AI 文件整理"),
-                                        "models": Path(r"O:\模型文件整理")})
+            self.assertEqual(defaults, {"files": Path(r"\\192.168.100.61\产品\AI 文件整理"),
+                                        "models": Path(r"\\192.168.100.61\产品\模型文件整理")})
             self.assertEqual(host, "192.168.100.61")
             self.assertTrue(config.is_file())
 

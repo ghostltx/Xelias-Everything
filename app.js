@@ -6,11 +6,10 @@ const filters = document.querySelectorAll(".scope-filters button");
 const activeFilters = new Set();
 const resultRows = new Map();
 const materialSwatches = document.querySelectorAll(".model-swatch");
-let files = [], selected = null, selectionVersion = 0, category = "local", loadVersion = 0;
+let files = [], selected = null, selectionVersion = 0, category = "", loadVersion = 0;
 let modelViewer = null, modelAbort = null, modelJob = null;
-let localFolder = "", localQuery = "", localResultsTruncated = false, localSkipped = 0, folderListing = false;
 let nasQuery = "";
-let nasEnabled = false, nasModeVersion = 0;
+let nasEnabled = false;
 let nasRequest = Promise.resolve();
 function updateModelAppearance() {
   if (!modelViewer) return;
@@ -31,11 +30,18 @@ function clearModel() {
 }
 const icons = () => window.lucide?.createIcons();
 const tokens = (query) => query.trim().toLocaleLowerCase().split(/\s+/u).filter(Boolean);
-const matches = (name, query) => tokens(query).every((part) => name.toLocaleLowerCase().includes(part));
+const wildcardRegex = (part) => new RegExp(
+  `^${part.replace(/[.+^${}()|[\]\\]/g, "\\$&").replace(/\*/g, ".*").replace(/\?/g, ".")}$`,
+  "u"
+);
+const matches = (name, query) => {
+  const lower = name.toLocaleLowerCase();
+  return tokens(query).every((part) => (/[*?]/.test(part) ? wildcardRegex(part).test(lower) : lower.includes(part)));
+};
 const sizeText = (size) => !Number.isFinite(size) ? "大小未知" : size >= 1073741824 ? `${(size / 1073741824).toFixed(2)} GB` : size >= 1048576 ? `${(size / 1048576).toFixed(1)} MB` : `${Math.ceil(size / 1024)} KB`;
 const dateText = (time) => new Date(time * 1000).toLocaleDateString("zh-CN");
 function filePath(file) {
-  const root = category === "local" ? localFolder : $("source").textContent;
+  const root = $("source").textContent;
   const folder = file.folder === "." ? "" : file.folder;
   if (folder.startsWith("\\") || /^[a-z]:[\\/]/i.test(folder)) return `${folder}\\${file.name}`;
   return [root.replace(/[\\/]+$/, ""), folder, file.name].filter(Boolean).join("\\");
@@ -50,11 +56,14 @@ function highlighted(name, query) {
   const fragment = document.createDocumentFragment();
   const parts = tokens(query), lower = name.toLocaleLowerCase();
   const marked = new Set();
-  for (const part of parts) {
-    let start = lower.indexOf(part);
-    while (start >= 0) {
-      for (let i = start; i < start + part.length; i++) marked.add(i);
-      start = lower.indexOf(part, start + 1);
+  for (const token of parts) {
+    const subparts = /[*?]/.test(token) ? token.split(/[*?]+/u).filter(Boolean) : [token];
+    for (const part of subparts) {
+      let start = lower.indexOf(part);
+      while (start >= 0) {
+        for (let i = start; i < start + part.length; i++) marked.add(i);
+        start = lower.indexOf(part, start + 1);
+      }
     }
   }
   let pos = 0;
@@ -68,17 +77,14 @@ function highlighted(name, query) {
   return fragment;
 }
 function render() {
-  const liveFolder = category === "local" && folderListing;
-  const query = liveFolder ? $("query").value : category === "local" ? localQuery : nasQuery;
-  const matched = category === "local" && !liveFolder ? files : files.filter((file) => matches(file.name, query));
+  const query = nasQuery;
+  const matched = files.filter((file) => matches(file.name, query));
   const filtered = activeFilters.size ? matched.filter((file) => file.is_directory ||
     activeFilters.has(file.extension) || (activeFilters.has("image") && imageTypes.has(file.extension))
   ) : [...matched];
   const sort = $("sort").value;
   filtered.sort((a, b) => sort === "modified" ? b.modified - a.modified : sort === "size" ? (b.size || 0) - (a.size || 0) : a.name.localeCompare(b.name, "zh-CN", {numeric: true}) || a.folder.localeCompare(b.folder, "zh-CN"));
-  $("count").textContent = category === "local" && (query.trim() || liveFolder)
-    ? `${filtered.length} 项${localResultsTruncated ? (liveFolder ? " · 仅显示前 5000 项" : " · 仅筛选前 200 个匹配项") : ""}${localSkipped ? ` · 跳过 ${localSkipped} 项` : ""}`
-    : `${filtered.length} 项`;
+  $("count").textContent = `${filtered.length} 项`;
   $("count").title = $("count").textContent;
   $("clear").hidden = !$("query").value;
   updateSource();
@@ -88,26 +94,6 @@ function render() {
   resultRows.clear();
   for (const file of filtered) {
     const row = document.createElement("div");
-    if (file.is_directory) {
-      row.className = "file-row directory-row";
-      row.dataset.fileId = file.id;
-      const open = document.createElement("button");
-      open.type = "button";
-      open.className = "file-select";
-      open.title = "搜索文件夹 " + file.path;
-      const icon = text("i", "", "directory-icon");
-      icon.setAttribute("data-lucide", "folder");
-      icon.setAttribute("aria-hidden", "true");
-      const body = text("span", "", "file-body");
-      body.append(text("strong", file.name, "file-name"),
-        text("span", file.path + " · 文件夹", "file-folder"));
-      open.append(icon, body);
-      open.addEventListener("click", () => openSearchFolder(file.path));
-      resultRows.set(file.id, open);
-      row.append(open);
-      fragment.append(row);
-      continue;
-    }
     row.className = "file-row" + (selected?.id === file.id ? " selected" : "");
     row.dataset.fileId = file.id;
     const preview = document.createElement("button");
@@ -137,8 +123,8 @@ function render() {
     name.append(highlighted(file.name, query));
     const meta = `${sizeText(file.size)}   ·   ${dateText(file.modified)}`;
     const path = filePath(file);
-    const origin = text("span", category === "local" ? "本地" : "NAS", "file-origin");
-    origin.dataset.origin = category === "local" ? "local" : "nas";
+    const origin = text("span", "NAS", "file-origin");
+    origin.dataset.origin = "nas";
     body.append(name, text("span", path, "file-folder"));
     preview.title = [file.name, path, meta].join("\n");
     preview.append(badge, body, origin);
@@ -178,34 +164,23 @@ function render() {
   icons();
 }
 function updateSource() {
-  if (category === "local") {
-    $("source").textContent = localFolder || "本地全盘";
-  }
   const total = $("total");
   const scope = $("scope-path");
   scope.textContent = $("source").textContent || "NAS";
   scope.title = scope.textContent;
-  $("clear-scope").hidden = category !== "local" || !localFolder;
-  total.hidden = category === "local" || !total.textContent;
+  total.hidden = !total.textContent;
   $("source-summary").title = [$("source").textContent, total.hidden ? "" : total.textContent].filter(Boolean).join(" · ");
 }
 function updateEmptyState(resultCount, query, matchedCount) {
   const empty = $("empty");
   empty.hidden = resultCount > 0;
   if (empty.hidden) return;
-  const needsQuery = category === "local" && !folderListing && !query.trim();
-  let title = category === "local" ? "没有匹配的文件或文件夹" : "没有匹配的文件";
+  let title = "没有匹配的文件";
   let description = "试试其他文件名关键词";
-  if (needsQuery) {
-    title = localFolder ? "搜索此文件夹" : "搜索本地全盘";
-    description = "输入文件名关键词，按 Enter 搜索。";
-  } else if (category === "local" && folderListing && !query.trim()) {
-    title = "此文件夹为空";
-    description = "";
-  } else if (matchedCount && activeFilters.size) {
+  if (matchedCount && activeFilters.size) {
     title = "没有符合筛选条件的文件";
     description = "取消文件类型筛选可查看其他结果。";
-  } else if (!query.trim() && category !== "local") {
+  } else if (!query.trim()) {
     title = "暂无文件";
     description = "";
   }
@@ -263,7 +238,7 @@ async function selectFile(file) {
   $("selected-folder").textContent = filePath(file);
   $("selected-folder").title = $("selected-folder").textContent;
   $("meta-size").textContent = sizeText(file.size);
-  $("meta-source").textContent = category === "local" ? "本地磁盘" : "NAS";
+  $("meta-source").textContent = "NAS";
   $("meta-date").textContent = Number.isFinite(file.modified) ? dateText(file.modified) : "未知";
   if (!$("results").getClientRects().length) $("close-pdf").focus({ preventScroll: true });
   $("pdf-error").hidden = true;
@@ -353,15 +328,17 @@ async function selectFile(file) {
     $("pdf-error").hidden = false;
   }
 }
-async function load() {
+async function load(silent = false) {
   const version = ++loadVersion;
   const activeCategory = category;
   let scanning = true;
-  $("count").textContent = "";
-  $("load-message").textContent = "正在读取文件列表…";
-  $("load-status").hidden = false;
-  $("empty").hidden = true;
-  $("notice").hidden = true;
+  if (!silent) {
+    $("count").textContent = "";
+    $("load-message").textContent = "正在读取文件列表…";
+    $("load-status").hidden = false;
+    $("empty").hidden = true;
+    $("notice").hidden = true;
+  }
   try {
     await nasRequest;
     if (version !== loadVersion || !nasEnabled) return;
@@ -374,7 +351,7 @@ async function load() {
       $("source").textContent = data.root;
       $("total").textContent = "";
       updateSource();
-      setTimeout(() => { if (version === loadVersion) load(); }, 1200);
+      setTimeout(() => { if (version === loadVersion) load(silent); }, 1200);
       return;
     }
     scanning = false;
@@ -383,7 +360,7 @@ async function load() {
     $("total").textContent = `${files.length} 个文件 · ${sizeText(data.bytes)}`;
     if (selected && !files.some((file) => file.id === selected.id)) closePreview();
     if (!data.available) {
-      $("notice").textContent = "源目录暂不可用，显示上次保存的列表。请检查 O: 盘连接后刷新。";
+      $("notice").textContent = "源目录暂不可用，显示上次保存的列表。请检查 NAS 连接或共享目录权限。";
       $("notice").hidden = false;
     } else if (data.errors.length) {
       $("notice").textContent = `已读取 ${files.length} 个文件，另有 ${data.errors.length} 处无法访问。`;
@@ -391,7 +368,7 @@ async function load() {
     }
     render();
     if (data.syncing) {
-      setTimeout(() => { if (version === loadVersion) load(); }, 1200);
+      setTimeout(() => { if (version === loadVersion) load(true); }, 1200);
     }
   } catch (error) {
     if (version !== loadVersion) return;
@@ -407,74 +384,21 @@ async function load() {
 }
 function switchCategory(next) {
   if (category === next) return;
-  if (category === "local") window.pywebview?.api?.cancel_folder_search();
   ++loadVersion;
   category = next;
-  const local = next === "local";
   closePreview();
   files = [];
-  localQuery = "";
-  localResultsTruncated = false;
-  localSkipped = 0;
-  folderListing = false;
-  if (!local) nasQuery = $("query").value.trim();
-  for (const tab of ["local", "files", "models"]) {
+  nasQuery = $("query").value.trim();
+  for (const tab of ["files", "models"]) {
     $("tab-" + tab).setAttribute("aria-pressed", String(tab === next));
   }
   document.querySelector(".categories").dataset.category = next;
-  $("local-folder").hidden = !local;
   $("total").textContent = "";
   $("notice").hidden = true;
   $("load-status").hidden = true;
-  $("local-search").disabled = false;
-  if (!local) $("source").textContent = "";
+  $("source").textContent = "";
   render();
-  if (local && localFolder) loadFolderListing();
-  if (!local) load();
-}
-function resetLocalSearch() {
-  ++loadVersion;
-  window.pywebview?.api?.cancel_folder_search();
-  localQuery = "";
-  localResultsTruncated = false;
-  localSkipped = 0;
-  $("notice").hidden = true;
-  $("load-status").hidden = true;
-  $("local-search").disabled = false;
-  if (localFolder) {
-    loadFolderListing();
-    return;
-  }
-  files = [];
-  folderListing = false;
-  if (selected) closePreview();
-  render();
-}
-async function loadFolderListing() {
-  const version = ++loadVersion;
-  $("notice").hidden = true;
-  $("load-message").textContent = "正在读取文件夹…";
-  $("load-status").hidden = false;
-  try {
-    const data = await window.pywebview.api.list_search_folder();
-    if (version !== loadVersion || data.cancelled) return;
-    if (!data.ok) throw new Error(data.error);
-    files = data.files;
-    folderListing = true;
-    localQuery = "";
-    localResultsTruncated = data.truncated;
-    localSkipped = data.skipped;
-    render();
-  } catch (error) {
-    if (version !== loadVersion) return;
-    files = [];
-    folderListing = false;
-    render();
-    $("notice").textContent = "无法读取文件夹：" + error.message;
-    $("notice").hidden = false;
-  } finally {
-    if (version === loadVersion) $("load-status").hidden = true;
-  }
+  load();
 }
 function applyNasQuery() {
   const query = $("query").value.trim();
@@ -484,45 +408,10 @@ function applyNasQuery() {
     render();
   }
 }
-async function searchLocalFiles() {
-  const query = $("query").value.trim();
-  if (!query || category !== "local" || $("local-search").disabled) return;
-  const version = ++loadVersion;
-  $("notice").hidden = true;
-  $("load-message").textContent = localFolder ? "正在搜索所选文件夹及子目录…" : "正在搜索本地全盘…";
-  $("load-status").hidden = false;
-  $("local-search").disabled = true;
-  try {
-    const data = await window.pywebview.api.search_folder(query);
-    if (version !== loadVersion || data.cancelled) return;
-    if (!data.ok) throw new Error(data.error);
-    localQuery = query;
-    files = data.files;
-    folderListing = false;
-    localResultsTruncated = data.truncated;
-    localSkipped = data.skipped;
-    if (selected && !files.some((file) => file.id === selected.id)) closePreview();
-    render();
-  } catch (error) {
-    if (version !== loadVersion) return;
-    $("notice").textContent = error.message;
-    $("notice").hidden = false;
-  } finally {
-    if (version === loadVersion) {
-      $("load-status").hidden = true;
-      $("local-search").disabled = false;
-    }
-  }
-}
 function setNasStatus(label, state = "unknown", detail = label) {
   $("nas").dataset.state = state;
   $("nas-label").textContent = label;
   $("nas").title = detail;
-  const nasConnected = state === "online" || state === "partial";
-  document.querySelector(".categories").dataset.nas = String(nasConnected);
-  $("tab-files").hidden = !nasConnected;
-  $("tab-models").hidden = !nasConnected;
-  if (!nasConnected && category !== "local") setNasMode("local");
 }
 async function updateNas() {
   let nextPoll = 10000;
@@ -564,29 +453,24 @@ async function updateNas() {
   }
 }
 function setNasMode(next) {
-  const enabled = next !== "local";
-  nasEnabled = enabled;
-  const version = ++nasModeVersion;
-  nasRequest = nasRequest.catch(() => {}).then(async () => {
-    if (version !== nasModeVersion) return;
-    const response = await fetch("/api/nas?enabled=" + Number(enabled), {method: "POST"});
+  nasEnabled = true;
+  nasRequest = fetch("/api/nas?enabled=1", {method: "POST"}).then(async (response) => {
     if (!response.ok) {
       const status = await response.json().catch(() => ({}));
-      throw new Error(status.error || "NAS 开关暂不可用，请重试。");
+      throw new Error(status.error || "NAS 暂不可用，请检查配置。");
     }
   });
   switchCategory(next);
   nasRequest.catch((error) => {
-    if (version !== nasModeVersion) return;
     $("notice").textContent = error.message;
     $("notice").hidden = false;
+    $("load-status").hidden = true;
   });
 }
-for (const tab of ["local", "files", "models"]) {
+for (const tab of ["files", "models"]) {
   $("tab-" + tab).addEventListener("click", () => {
     if (category === tab) return;
-    if (category === "local" || tab === "local") setNasMode(tab);
-    else switchCategory(tab);
+    switchCategory(tab);
   });
 }
 for (const filter of filters) {
@@ -608,21 +492,6 @@ async function openContainingFolder(fileId) {
     $("notice").hidden = false;
   }
 }
-async function openSearchFolder(path) {
-  try {
-    const result = await window.pywebview.api.open_search_folder(path);
-    if (!result.ok) throw new Error(result.error);
-    localFolder = result.folder;
-    $("local-folder").title = localFolder;
-    $("query").value = "";
-    if (category !== "local") setNasMode("local");
-    else resetLocalSearch();
-    $("query").focus();
-  } catch (error) {
-    $("notice").textContent = "无法打开文件夹：" + error.message;
-    $("notice").hidden = false;
-  }
-}
 $("open-folder").addEventListener("click", () => openContainingFolder(selected?.id));
 $("preview-image").addEventListener("error", () => {
   if (!$("image-preview").hidden) { $("pdf-error").textContent = "无法读取图片，请检查文件或刷新列表。"; $("pdf-error").hidden = false; }
@@ -632,11 +501,6 @@ $("video-preview").addEventListener("error", () => {
   if (video.hidden || !video.error) return;
   $("pdf-error").textContent = "无法播放此视频。请检查文件，或用本机播放器打开。";
   $("pdf-error").hidden = false;
-});
-$("query").addEventListener("input", () => {
-  if (category !== "local") $("clear").hidden = !$("query").value;
-  else if (localFolder && folderListing) render();
-  else resetLocalSearch();
 });
 function handleSearchKeys(event) {
   if (event.isComposing || document.body.classList.contains("rename-blocked")) return;
@@ -653,8 +517,7 @@ function handleSearchKeys(event) {
     event.preventDefault();
     dismissPreview();
   } else if (event.key === "Enter" && fromQuery) {
-    if (category === "local" && !$("local-search").disabled) searchLocalFiles();
-    if (category !== "local") applyNasQuery();
+    applyNasQuery();
   } else if (row && !row.classList.contains("directory-row") && !event.repeat && !event.altKey && !event.ctrlKey && !event.metaKey && (key === "d" || key === "i")) {
     event.preventDefault();
     if (key === "d") row.querySelector(".file-download").click();
@@ -691,116 +554,12 @@ for (const view of ["list", "grid"]) {
 }
 $("clear").addEventListener("click", () => {
   $("query").value = "";
-  if (category !== "local") {
-    nasQuery = "";
-    render();
-  } else if (localFolder && folderListing) render();
-  else resetLocalSearch();
+  nasQuery = "";
+  render();
   $("query").focus();
 });
-$("local-search").addEventListener("click", () => {
-  if (category !== "local") applyNasQuery();
-  else if (!$("query").value.trim()) $("query").focus();
-  else searchLocalFiles();
-});
-$("local-folder").addEventListener("click", async () => {
-  try {
-    const data = await window.pywebview?.api?.choose_search_folder();
-    if (data?.cancelled) return;
-    if (!data?.ok) throw new Error(data?.error || "请选择在桌面程序中使用本地搜索。");
-    localFolder = data.folder;
-    $("local-folder").title = localFolder;
-    if (category === "local") {
-      resetLocalSearch();
-      $("query").focus();
-    }
-  } catch (error) {
-    $("notice").textContent = error.message;
-    $("notice").hidden = false;
-  }
-});
-$("clear-scope").addEventListener("click", async () => {
-  try {
-    await window.pywebview.api.clear_search_folder();
-    localFolder = "";
-    $("local-folder").title = "选择文件夹";
-    if (category === "local") {
-      resetLocalSearch();
-      $("query").focus();
-    }
-  } catch (error) {
-    $("notice").textContent = error.message;
-    $("notice").hidden = false;
-  }
-});
-const updateButton = $("install-update");
-const updateFeedback = $("update-feedback");
-const busyUpdateStates = new Set(["idle", "checking", "downloading", "preparing", "installing"]);
-let updateTimer;
-let updateStatus = {state: "idle"};
-let updateActionPending = false;
-
-function renderUpdateStatus(status) {
-  updateStatus = status;
-  updateButton.dataset.state = status.state;
-  const progress = status.state === "downloading" ? status.progress : null;
-  $("update-arc").setAttribute("stroke-dasharray", progress === null ? "0 100" : `${progress} ${100 - progress}`);
-  const percentage = progress === null ? "" : `${progress}%`;
-  $("update-percent").textContent = percentage;
-  const message = [status.message, percentage].filter(Boolean).join(" ");
-  const action = status.state === "ready" ? "" :
-    status.state === "error" ? "点击重试" : busyUpdateStates.has(status.state) ? "" : "点击检查更新";
-  const description = [`当前版本 ${status.version || "—"}`, `目标版本 ${status.latest || "—"}`, message,
-    status.install_error || action].filter(Boolean).join("\n");
-  updateButton.title = description;
-  updateButton.setAttribute("aria-label", description.replaceAll("\n", "，"));
-  updateButton.setAttribute("aria-disabled", String(updateActionPending || busyUpdateStates.has(status.state)));
-  const feedback = [
-    status.install_error && `安装失败，已恢复旧版。原因：${status.install_error}`,
-    (status.state === "error" || status.state === "available") && status.message,
-    (status.state === "error" || (status.install_error && status.state === "ready")) && "点击顶部更新按钮重试。",
-  ].filter(Boolean).join(" ");
-  updateFeedback.dataset.state = status.state;
-  updateFeedback.hidden = !feedback;
-  if (updateFeedback.textContent !== feedback) updateFeedback.textContent = feedback;
-}
-
-async function refreshUpdateStatus() {
-  clearTimeout(updateTimer);
-  try {
-    const response = await fetch("/api/update", {cache: "no-store"});
-    if (!response.ok) throw new Error("无法获取更新状态");
-    renderUpdateStatus(await response.json());
-    if (busyUpdateStates.has(updateStatus.state)) {
-      updateTimer = setTimeout(refreshUpdateStatus, 300);
-    }
-  } catch (error) {
-    renderUpdateStatus({...updateStatus, state: "error", message: error.message});
-  }
-}
-
-updateButton.addEventListener("click", async () => {
-  if (updateActionPending || busyUpdateStates.has(updateStatus.state)) return;
-  updateActionPending = true;
-  const installing = updateStatus.state === "ready";
-  if (installing) renderUpdateStatus({...updateStatus, state: "installing", message: "正在重启并安装…"});
-  try {
-    if (installing) {
-      const install = window.pywebview?.api?.install_update;
-      if (!install) throw new Error("请在桌面软件中安装更新。");
-      const result = await install();
-      if (!result.ok) throw new Error(result.error);
-    } else {
-      const response = await fetch("/api/update/check", {method: "POST"});
-      if (!response.ok) throw new Error("无法重新检查更新");
-      await refreshUpdateStatus();
-    }
-  } catch (error) {
-    renderUpdateStatus({...updateStatus, state: "error", message: error.message});
-  } finally {
-    updateActionPending = false;
-    renderUpdateStatus(updateStatus);
-  }
+$("search-button").addEventListener("click", () => {
+  applyNasQuery();
 });
 function setWindowMaximized(maximized) {
   workspace.classList.toggle("window-maximized", maximized);
@@ -866,23 +625,11 @@ async function showWindowControls() {
   });
   await updateMaximized();
 }
-document.addEventListener("dragover", (event) => {
-  if (!event.dataTransfer.types.includes("Files")) return;
-  event.preventDefault();
-  event.dataTransfer.dropEffect = event.target.closest(".library") ? "copy" : "none";
-});
-document.addEventListener("drop", (event) => event.preventDefault());
-window.handleFolderDrop = (paths) => {
-  if (paths.length === 1 && paths[0]) {
-    openSearchFolder(paths[0]);
-  } else {
-    $("notice").textContent = "请从资源管理器一次拖入一个文件夹。";
-    $("notice").hidden = false;
-  }
-};
 window.addEventListener("pywebviewready", () => {
-  window.pywebview?.api?.interface_ready?.();
-  showWindowControls().catch(() => {});
+  showWindowControls().catch((error) => {
+    $("notice").textContent = "窗口操作初始化失败：" + error.message;
+    $("notice").hidden = false;
+  });
 });
 $("close-pdf").addEventListener("click", dismissPreview);
 $("model-fit").addEventListener("click", () => modelViewer?.fit());
@@ -921,7 +668,6 @@ if (new URLSearchParams(window.location.search).get("rename-warning") === "1") {
   $("exit-renamed").addEventListener("click", () => window.pywebview?.api?.close_warning());
 } else {
   render();
-  setNasMode("local");
+  setNasMode("files");
   updateNas();
-  refreshUpdateStatus();
 }

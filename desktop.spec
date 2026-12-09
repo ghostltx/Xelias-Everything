@@ -10,7 +10,7 @@ webview_installer = Path(os.environ.get(
 assets = ["index.html", "app.js", "style.css", "viewer.html", "viewer.js",
           "lucide.min.js", "pdf.mjs", "pdf.worker.mjs", "model_viewer.js",
           "three.module.js", "three.core.js", "OrbitControls.js", "RoomEnvironment.js",
-          "app-icon.ico", "LICENSE-LUCIDE", "LICENSE-PDFJS", "LICENSE-THREE", "apply-update.ps1",
+          "app-icon.ico", "LICENSE-LUCIDE", "LICENSE-PDFJS", "LICENSE-THREE",
           "NAS 路径配置.md", "使用说明.md"]
 dependency_dirs = ["OCP", "rhino3dm", "cadquery_ocp.libs", "vtk.libs",
                    "cadquery_ocp-8.0.1.1.0.dist-info", "rhino3dm-8.35.0.dist-info", "vtk-9.6.2.dist-info"]

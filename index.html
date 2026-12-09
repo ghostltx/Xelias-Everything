@@ -40,26 +40,14 @@
   <div class="workspace">
     <div class="command-header">
       <header id="window-drag-region" class="topbar">
-        <div class="app-title"><span class="app-icon"><i data-lucide="box" aria-hidden="true"></i></span><div class="app-brand"><h1>Xelias Everything</h1><p>本地磁盘 &amp; NAS 极速检索</p></div></div>
-        <nav class="categories" aria-label="搜索范围" data-category="local" data-nas="false">
+        <div class="app-title"><span class="app-icon"><i data-lucide="box" aria-hidden="true"></i></span><div class="app-brand"><h1>Xelias Everything</h1><p>NAS 文件与模型检索</p></div></div>
+        <nav class="categories" aria-label="搜索范围" data-category="files">
           <span class="segment-lens" aria-hidden="true"></span>
-          <button id="tab-local" class="category" type="button" aria-pressed="true"><i data-lucide="hard-drive" aria-hidden="true"></i><span>本地盘</span></button>
-          <button id="tab-files" class="category" type="button" aria-pressed="false" hidden><i data-lucide="server" aria-hidden="true"></i><span>NAS 文件</span></button>
-          <button id="tab-models" class="category" type="button" aria-pressed="false" hidden><i data-lucide="boxes" aria-hidden="true"></i><span>NAS 模型</span></button>
+          <button id="tab-files" class="category" type="button" aria-pressed="true"><i data-lucide="server" aria-hidden="true"></i><span>NAS 文件</span></button>
+          <button id="tab-models" class="category" type="button" aria-pressed="false"><i data-lucide="boxes" aria-hidden="true"></i><span>NAS 模型</span></button>
         </nav>
         <div class="header-actions">
           <span id="nas" class="nas-status" role="status"><span class="nas-dot" aria-hidden="true"></span><span id="nas-label">NAS 检测中</span></span>
-          <button id="install-update" class="icon-button" type="button" data-state="checking" title="正在检查更新" aria-label="正在检查更新">
-            <span class="update-check-icon" aria-hidden="true"><i data-lucide="cloud-download"></i></span>
-            <span class="update-install-icon" aria-hidden="true"><i data-lucide="arrow-up"></i></span>
-            <span class="update-progress" aria-hidden="true">
-              <svg viewBox="0 0 34 34" fill="none">
-                <circle class="update-track" cx="17" cy="17" r="15" />
-                <circle id="update-arc" cx="17" cy="17" r="15" pathLength="100" stroke-dasharray="0 100" />
-              </svg>
-              <span id="update-percent"></span>
-            </span>
-          </button>
           <div id="window-controls" class="window-controls" role="group" aria-label="窗口操作" hidden>
             <button id="window-minimize" class="icon-button" type="button" title="最小化" aria-label="最小化"><i data-lucide="minus" aria-hidden="true"></i></button>
             <button id="window-maximize" class="icon-button" type="button" title="最大化" aria-label="最大化"><span class="window-maximize-icon"><i data-lucide="square" aria-hidden="true"></i></span><span class="window-restore-icon"><i data-lucide="copy" aria-hidden="true"></i></span></button>
@@ -67,7 +55,6 @@
           </div>
         </div>
       </header>
-      <p id="update-feedback" class="update-feedback" role="status" hidden></p>
       <section class="search-band" aria-label="文件搜索">
         <div class="search-box" role="search">
           <i data-lucide="search" aria-hidden="true"></i>
@@ -75,14 +62,12 @@
           <button id="clear" class="icon-button" type="button" title="清空搜索" aria-label="清空搜索" hidden><i data-lucide="x"></i></button>
           <kbd class="search-shortcut" aria-hidden="true">Ctrl K</kbd>
           <div class="search-actions">
-            <button id="local-folder" class="secondary" type="button" title="选择文件夹" aria-label="选择文件夹"><i data-lucide="folder-open" aria-hidden="true"></i><span>选择文件夹</span></button>
-            <button id="local-search" class="search-action" type="button" aria-keyshortcuts="Enter"><span>搜索</span><i data-lucide="corner-down-left" aria-hidden="true"></i></button>
+            <button id="search-button" class="search-action" type="button" aria-keyshortcuts="Enter"><span>搜索</span><i data-lucide="corner-down-left" aria-hidden="true"></i></button>
           </div>
         </div>
         <div class="search-scope">
           <div class="scope-label">
             <span>当前范围</span><span id="scope-path"></span>
-            <button id="clear-scope" class="icon-button" type="button" title="切换到本地全盘" aria-label="切换到本地全盘" hidden><i data-lucide="x" aria-hidden="true"></i></button>
           </div>
           <div class="scope-filters" role="group" aria-label="按文件类型筛选结果">
             <button type="button" data-extensions=".glb" aria-pressed="false">.glb</button>
@@ -90,10 +75,10 @@
             <button type="button" data-extensions=".blend" aria-pressed="false">.blend</button>
             <button type="button" data-extensions="image" aria-pressed="false">图片资源</button>
           </div>
-        </div>
-        <div id="load-status" class="load-status" role="status" hidden>
-          <span id="load-message">正在读取文件列表…</span>
-          <div class="progress-track" role="progressbar" aria-labelledby="load-message"></div>
+          <div id="load-status" class="load-status" role="status" hidden>
+            <span id="load-message">正在读取文件列表…</span>
+            <div class="progress-track" role="progressbar" aria-labelledby="load-message"></div>
+          </div>
         </div>
         <div id="notice" role="status" hidden></div>
       </section>
