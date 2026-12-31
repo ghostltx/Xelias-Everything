@@ -504,6 +504,12 @@ $("video-preview").addEventListener("error", () => {
 });
 function handleSearchKeys(event) {
   if (event.isComposing || document.body.classList.contains("rename-blocked")) return;
+  if (!$("update-panel").hidden && event.key === "Escape") {
+    event.preventDefault();
+    showUpdatePanel(false);
+    $("update-toggle").focus();
+    return;
+  }
   const query = $("query");
   const fromQuery = event.target === query;
   const fromResult = event.target.classList?.contains("file-select");
@@ -561,6 +567,93 @@ $("clear").addEventListener("click", () => {
 $("search-button").addEventListener("click", () => {
   applyNasQuery();
 });
+
+function showUpdatePanel(open) {
+  $("update-panel").hidden = !open;
+  $("update-toggle").setAttribute("aria-expanded", String(open));
+}
+
+async function initUpdates() {
+  const api = window.pywebview?.api;
+  const toggle = $("update-toggle");
+  if (!api?.interface_ready || !toggle.hidden || document.body.classList.contains("rename-blocked")) return;
+  toggle.hidden = false;
+  const action = $("update-action");
+  const panel = $("update-panel");
+  const busy = new Set(["checking", "downloading", "preparing", "installing"]);
+  let status = {state: "idle"}, timer, pending = false, notified;
+
+  function display(next) {
+    status = next;
+    const {state, message, latest, version, progress, notes, size, supported} = next;
+    const downloading = state === "downloading";
+    const percent = downloading ? `${progress}%` : "";
+    const versionText = version ? `当前版本 v${version}` : "";
+    const description = [message, percent].filter(Boolean).join(" ");
+    panel.dataset.state = toggle.dataset.state = state;
+    toggle.title = ["软件更新", versionText, description].filter(Boolean).join("\n");
+    toggle.setAttribute("aria-label", toggle.title.replaceAll("\n", "，"));
+    $("update-version").textContent = versionText;
+    if (version) document.querySelector(".app-brand").title = `Xelias Everything v${version}`;
+    $("update-message").textContent = description;
+    $("update-progress").hidden = $("update-percent").hidden = !downloading;
+    $("update-progress").value = progress ?? 0;
+    $("update-percent").textContent = percent;
+    $("update-notes").hidden = !notes || state === "error";
+    if ($("update-notes").textContent !== (notes || "")) $("update-notes").textContent = notes || "";
+    action.disabled = busy.has(state);
+    action.textContent = ({
+      checking: "检查中…", available: supported ? `下载更新 · ${sizeText(size)}` : "查看新版",
+      downloading: "下载中…", ready: "重启并安装", preparing: "准备中…", installing: "重启中…",
+      error: "重试"
+    })[state] || "检查更新";
+    if (next.install_error || (["available", "ready"].includes(state) && latest !== notified)) {
+      notified = latest;
+      showUpdatePanel(true);
+    }
+  }
+
+  async function request(method) {
+    if (pending) return;
+    clearTimeout(timer);
+    pending = true;
+    action.disabled = true;
+    try {
+      if (method === "install_update") {
+        display({...status, state: "preparing", message: "正在校验并解压更新…"});
+        const result = await api.install_update();
+        if (!result.ok) throw new Error(result.error);
+        display({...status, state: "installing", message: "正在重启并安装…"});
+        return;
+      }
+      display(await api[method]());
+      if (busy.has(status.state)) timer = setTimeout(() => request("update_status"), 500);
+    } catch (error) {
+      display({...status, state: "error", message: error.message || "无法获取更新状态"});
+    } finally {
+      pending = false;
+    }
+  }
+
+  toggle.addEventListener("click", () => showUpdatePanel(panel.hidden));
+  $("update-close").addEventListener("click", () => {
+    showUpdatePanel(false);
+    toggle.focus();
+  });
+  document.addEventListener("pointerdown", (event) => {
+    if (!panel.contains(event.target) && !toggle.contains(event.target)) showUpdatePanel(false);
+  });
+  $("update-releases").addEventListener("click", () => api.open_releases());
+  action.addEventListener("click", () => {
+    if (status.state === "available" && !status.supported) return api.open_releases();
+    request(({available: "download_update", ready: "install_update"})[status.state] || "check_update");
+  });
+  await request("interface_ready");
+  setInterval(() => {
+    if (["current", "error"].includes(status.state) && panel.hidden) request("check_update");
+  }, 6 * 60 * 60 * 1000);
+}
+
 function setWindowMaximized(maximized) {
   workspace.classList.toggle("window-maximized", maximized);
   const button = $("window-maximize");
@@ -592,7 +685,7 @@ async function showWindowControls() {
     const dragAllowed = (event) => {
       const target = event.target;
       if (target.closest("button, a, input, select, textarea, .file-row, .model-preview, iframe, video")) return false;
-      if (target.closest(".model-tools, .model-controls")) return false;
+      if (target.closest(".model-tools, .model-controls, #update-panel")) return false;
       const scroll = target.closest(".result-scroll");
       if (scroll && event.clientX >= scroll.getBoundingClientRect().left + scroll.clientWidth) return false;
       return Boolean(target.closest(".workspace"));
@@ -626,6 +719,7 @@ async function showWindowControls() {
   await updateMaximized();
 }
 window.addEventListener("pywebviewready", () => {
+  initUpdates();
   showWindowControls().catch((error) => {
     $("notice").textContent = "窗口操作初始化失败：" + error.message;
     $("notice").hidden = false;
@@ -670,4 +764,5 @@ if (new URLSearchParams(window.location.search).get("rename-warning") === "1") {
   render();
   setNasMode("files");
   updateNas();
+  initUpdates();
 }

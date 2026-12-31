@@ -9,10 +9,39 @@ import winreg
 
 import webview
 import server
+import updater
 from window_chrome import create_captionless_window
 
 
 class Api:
+    def __init__(self, restart_token=None):
+        self._restart_token = restart_token
+
+    def interface_ready(self):
+        updater.confirm_restart(self._restart_token)
+        self._restart_token = None
+        return updater.get_status()
+
+    def update_status(self):
+        return updater.get_status()
+
+    def check_update(self):
+        updater.start_check()
+        return updater.get_status()
+
+    def download_update(self):
+        updater.start_download()
+        return updater.get_status()
+
+    def install_update(self):
+        result = updater.apply_pending()
+        if result["ok"]:
+            webview.windows[0].destroy()
+        return result
+
+    def open_releases(self):
+        os.startfile(updater.RELEASES + "/latest")
+
     def close_warning(self):
         webview.windows[0].destroy()
         return {"ok": True}
@@ -82,7 +111,9 @@ def ensure_webview_runtime():
 
 
 def main():
-    renamed = getattr(sys, "frozen", False) and Path(sys.executable).name != "Xelias Everything.exe"
+    renamed = getattr(sys, "frozen", False) and Path(sys.executable).name != updater.EXECUTABLE
+    restart_token = next((arg.split("=", 1)[1] for arg in sys.argv[1:]
+                          if arg.startswith("--update-restart=")), None)
     kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
     kernel32.CreateMutexW.argtypes = (ctypes.c_void_p, ctypes.c_bool, ctypes.c_wchar_p)
     kernel32.CreateMutexW.restype = ctypes.c_void_p
@@ -92,7 +123,7 @@ def main():
     mutex = kernel32.CreateMutexW(None, False, mutex_name)
     if not mutex:
         raise ctypes.WinError(ctypes.get_last_error())
-    if ctypes.get_last_error() == 183:
+    if ctypes.get_last_error() == 183 or updater.installation_in_progress(restart_token):
         kernel32.CloseHandle(mutex)
         return
 
@@ -103,6 +134,8 @@ def main():
         kernel32.CloseHandle(mutex)
         return
 
+    if not renamed and not updater.restore_install_error():
+        updater.start_check()
     server.configure_nas()
     server.load_index()
 
@@ -110,7 +143,7 @@ def main():
     threading.Thread(target=http.serve_forever, daemon=True).start()
     window = create_captionless_window(
         "Xelias Everything", f"http://127.0.0.1:{http.server_port}/" + ("?rename-warning=1" if renamed else ""),
-        js_api=Api(), width=1440, height=900, min_size=(800, 600),
+        js_api=Api(restart_token), width=1440, height=900, min_size=(800, 600),
         background_color="#111213")
     try:
         webview.start(gui="edgechromium", private_mode=False,
